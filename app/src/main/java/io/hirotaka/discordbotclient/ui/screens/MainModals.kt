@@ -12,8 +12,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,16 +25,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Message
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Reply
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import io.hirotaka.discordbotclient.BuildConfig
 import io.hirotaka.discordbotclient.data.ActivityTypeOptions
 import io.hirotaka.discordbotclient.data.BotStatusOptions
 import io.hirotaka.discordbotclient.data.DiscordEmbed
@@ -82,6 +92,8 @@ import io.hirotaka.discordbotclient.data.SavedBotAccount
 import io.hirotaka.discordbotclient.data.formatActivitySummary
 import io.hirotaka.discordbotclient.ui.components.AppBotBadge
 import io.hirotaka.discordbotclient.ui.components.DiscordMessageRow
+import io.hirotaka.discordbotclient.ui.components.DiscordWanderingCubes
+import io.hirotaka.discordbotclient.ui.components.StatusBadgeCanvas
 import io.hirotaka.discordbotclient.ui.components.StatusDot
 import io.hirotaka.discordbotclient.ui.components.UserAvatar
 import io.hirotaka.discordbotclient.ui.theme.DiscordColors
@@ -189,7 +201,6 @@ private fun ActionRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BotSettingsSheet(
     botUser: DiscordUser,
@@ -211,303 +222,535 @@ fun BotSettingsSheet(
     var selectedStatus by remember(currentStatus) { mutableStateOf(currentStatus) }
     var selectedActivityType by remember(currentActivityType) { mutableIntStateOf(currentActivityType) }
     var activityText by remember(currentActivityText) { mutableStateOf(currentActivityText) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var copiedId by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(
+    val bannerColor = botUser.accentColor?.let { Color(0xFF000000L or it.toLong()) }
+        ?: DiscordColors.Blurple
+
+    val connLabel = when (connectionState) {
+        GatewayConnectionState.CONNECTED ->
+            if (latencyMs != null) "Connected • ${latencyMs}ms" else "Connected"
+        GatewayConnectionState.CONNECTING -> "Connecting..."
+        GatewayConnectionState.RECONNECTING -> "Reconnecting..."
+        GatewayConnectionState.DISCONNECTED -> "Disconnected"
+    }
+    val connColor = when (connectionState) {
+        GatewayConnectionState.CONNECTED -> DiscordColors.Green
+        GatewayConnectionState.CONNECTING, GatewayConnectionState.RECONNECTING -> DiscordColors.Yellow
+        GatewayConnectionState.DISCONNECTED -> DiscordColors.RedBright
+    }
+
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = DiscordColors.BackgroundSidebar,
-        contentColor = DiscordColors.TextPrimary,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 28.dp),
+                .fillMaxSize()
+                .background(DiscordColors.BackgroundRail)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
         ) {
-            // Bot Profile Header
+            // Discord Android Settings Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(DiscordColors.BackgroundElevated)
-                    .padding(14.dp),
+                    .height(56.dp)
+                    .background(DiscordColors.BackgroundRail)
+                    .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                UserAvatar(
-                    imageUrl = botUser.avatarUrl(128),
-                    fallbackInitials = botUser.username.take(2),
-                    size = 54.dp,
-                    status = selectedStatus,
-                    statusCutoutColor = DiscordColors.BackgroundElevated,
-                )
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = botUser.displayName,
-                            color = DiscordColors.TextPrimary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        AppBotBadge(isVerified = botUser.isVerifiedBot)
-                    }
-                    Text(
-                        text = botUser.tag,
-                        color = DiscordColors.TextSecondary,
-                        fontSize = 13.sp,
-                    )
-                    Spacer(Modifier.height(3.dp))
-                    val connLabel = when (connectionState) {
-                        GatewayConnectionState.CONNECTED ->
-                            if (latencyMs != null) "Gateway Connected • ${latencyMs}ms" else "Gateway Connected"
-                        GatewayConnectionState.CONNECTING -> "Gateway Connecting..."
-                        GatewayConnectionState.RECONNECTING -> "Gateway Reconnecting..."
-                        GatewayConnectionState.DISCONNECTED -> "Gateway Disconnected"
-                    }
-                    Text(
-                        text = connLabel,
-                        color = if (connectionState == GatewayConnectionState.CONNECTED) DiscordColors.Green else DiscordColors.Yellow,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-                IconButton(onClick = { clipboard.setText(AnnotatedString(botUser.id)) }) {
+                IconButton(onClick = onDismiss) {
                     Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy Bot ID",
-                        tint = DiscordColors.TextSecondary,
-                        modifier = Modifier.size(19.dp),
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = DiscordColors.TextPrimary,
                     )
                 }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "Settings",
+                    color = DiscordColors.TextPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
             }
+            HorizontalDivider(color = DiscordColors.Divider.copy(alpha = 0.65f))
 
-            Spacer(Modifier.height(18.dp))
-            Text(
-                text = "BOT STATUS",
-                color = DiscordColors.TextMuted,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                BotStatusOptions.all.forEach { st ->
-                    val isSelected = selectedStatus == st
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) DiscordColors.BlurpleSoft else DiscordColors.BackgroundInput)
-                            .border(
-                                width = 1.dp,
-                                color = if (isSelected) DiscordColors.Blurple else Color.Transparent,
-                                shape = RoundedCornerShape(8.dp),
-                            )
-                            .clickable { selectedStatus = st }
-                            .padding(vertical = 9.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        StatusDot(status = st, size = 8.dp)
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = when (st) {
-                                BotStatusOptions.DND -> "DND"
-                                BotStatusOptions.INVISIBLE -> "Ghost"
-                                else -> BotStatusOptions.label(st)
-                            },
-                            color = if (isSelected) DiscordColors.TextPrimary else DiscordColors.TextSecondary,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "BOT ACTIVITY",
-                color = DiscordColors.TextMuted,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp,
-            )
-            Spacer(Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                ActivityTypeOptions.all.take(4).forEach { (typeId, label) ->
-                    val isSelected = selectedActivityType == typeId
+                // Bot Profile Banner Card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(DiscordColors.BackgroundSettingsGroup),
+                ) {
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) DiscordColors.Blurple else DiscordColors.BackgroundInput)
-                            .clickable { selectedActivityType = typeId }
-                            .padding(vertical = 7.dp),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .height(78.dp)
+                            .background(bannerColor),
                     ) {
-                        Text(
-                            text = label.substringBefore(" "),
-                            color = if (isSelected) Color.White else DiscordColors.TextSecondary,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
+                        val bUrl = botUser.bannerUrl(512)
+                        if (!bUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = bUrl,
+                                contentDescription = "Bot banner",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 16.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            UserAvatar(
+                                imageUrl = botUser.avatarUrl(256),
+                                fallbackInitials = botUser.username.take(2),
+                                size = 76.dp,
+                                status = selectedStatus,
+                                statusCutoutColor = DiscordColors.BackgroundSettingsGroup,
+                                borderWidth = 4.dp,
+                                borderColor = DiscordColors.BackgroundSettingsGroup,
+                                modifier = Modifier.offset(y = (-34).dp),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .offset(y = (-8).dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(DiscordColors.BackgroundRail)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(connColor),
+                                )
+                                Text(
+                                    text = connLabel,
+                                    color = DiscordColors.TextPrimary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.offset(y = (-22).dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = botUser.displayName,
+                                    color = DiscordColors.TextPrimary,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                AppBotBadge(isVerified = botUser.isVerifiedBot)
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = botUser.tag,
+                                color = DiscordColors.TextSecondary,
+                                fontSize = 13.5.sp,
+                            )
+                        }
                     }
                 }
-            }
 
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = activityText,
-                onValueChange = { activityText = it },
-                placeholder = { Text("e.g. /help | Discord Bot", color = DiscordColors.TextMuted, fontSize = 13.5.sp) },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = DiscordColors.BackgroundRail,
-                    unfocusedContainerColor = DiscordColors.BackgroundRail,
-                    focusedBorderColor = DiscordColors.Blurple,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedTextColor = DiscordColors.TextPrimary,
-                    unfocusedTextColor = DiscordColors.TextPrimary,
-                ),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = {
-                    onApplyPresence(selectedStatus, selectedActivityType, activityText)
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = DiscordColors.Blurple),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Update Presence", fontWeight = FontWeight.SemiBold)
-            }
-
-            Spacer(Modifier.height(18.dp))
-            HorizontalDivider(color = DiscordColors.Divider)
-            Spacer(Modifier.height(14.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Privileged Intents",
-                        color = DiscordColors.TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "Request Message Content & Server Members intents (enable in Developer Portal).",
-                        color = DiscordColors.TextMuted,
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.sp,
-                    )
+                // SET STATUS Section
+                SettingsSection("SET STATUS") {
+                    BotStatusOptions.all.forEachIndexed { index, st ->
+                        val isSelected = selectedStatus == st
+                        val desc = when (st) {
+                            BotStatusOptions.ONLINE -> "Visible as active and ready"
+                            BotStatusOptions.IDLE -> "Shows golden crescent moon"
+                            BotStatusOptions.DND -> "Shows red do not disturb badge"
+                            else -> "Appear offline to other members"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedStatus = st }
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            StatusBadgeCanvas(
+                                status = st,
+                                cutoutColor = DiscordColors.BackgroundSettingsGroup,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = BotStatusOptions.label(st),
+                                    color = DiscordColors.TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                )
+                                Text(
+                                    text = desc,
+                                    color = DiscordColors.TextMuted,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Selected",
+                                    tint = DiscordColors.BlurpleText,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        if (index < BotStatusOptions.all.lastIndex) {
+                            HorizontalDivider(
+                                color = DiscordColors.Divider.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(start = 46.dp),
+                            )
+                        }
+                    }
                 }
-                Switch(
-                    checked = usePrivilegedIntents,
-                    onCheckedChange = onTogglePrivilegedIntents,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = DiscordColors.Blurple,
-                    ),
-                )
-            }
 
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = {
-                        onReconnect()
-                        onDismiss()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = DiscordColors.BackgroundInput),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Reconnect", fontSize = 13.sp)
-                }
-                Button(
-                    onClick = {
-                        onLogout()
-                        onDismiss()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = DiscordColors.Red),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Log Out", fontSize = 13.sp)
-                }
-            }
+                // ACTIVITY & PRESENCE Section
+                SettingsSection("CUSTOM ACTIVITY") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ActivityTypeOptions.all.take(4).forEach { (typeId, label) ->
+                                val isSelected = selectedActivityType == typeId
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isSelected) DiscordColors.Blurple else DiscordColors.BackgroundInput)
+                                        .clickable { selectedActivityType = typeId }
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label.substringBefore(" "),
+                                        color = if (isSelected) Color.White else DiscordColors.TextSecondary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
 
-            val others = savedBots.filterNot { it.id == botUser.id }
-            if (others.isNotEmpty()) {
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    text = "SWITCH BOT",
-                    color = DiscordColors.TextMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp,
-                )
-                Spacer(Modifier.height(6.dp))
-                others.forEach { other ->
+                        OutlinedTextField(
+                            value = activityText,
+                            onValueChange = { activityText = it },
+                            placeholder = {
+                                Text(
+                                    text = "e.g. /help | Managing servers",
+                                    color = DiscordColors.TextMuted,
+                                    fontSize = 13.5.sp,
+                                )
+                            },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = DiscordColors.BackgroundRail,
+                                unfocusedContainerColor = DiscordColors.BackgroundRail,
+                                focusedBorderColor = DiscordColors.Blurple,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedTextColor = DiscordColors.TextPrimary,
+                                unfocusedTextColor = DiscordColors.TextPrimary,
+                                cursorColor = DiscordColors.Blurple,
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Button(
+                            onClick = {
+                                onApplyPresence(selectedStatus, selectedActivityType, activityText)
+                                onDismiss()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = DiscordColors.Blurple),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp),
+                        ) {
+                            Text("Save Presence", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+                        }
+                    }
+                }
+
+                // APP & GATEWAY Section
+                SettingsSection("APP & GATEWAY") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(DiscordColors.BackgroundElevated)
-                            .clickable {
-                                onSwitchBot(other)
-                                onDismiss()
-                            }
-                            .padding(10.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        UserAvatar(
-                            imageUrl = other.avatarUrl,
-                            fallbackInitials = other.username.take(2),
-                            size = 34.dp,
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = DiscordColors.TextSecondary,
+                            modifier = Modifier.size(21.dp),
                         )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = other.username,
-                            color = DiscordColors.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Privileged Intents",
+                                color = DiscordColors.TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "Message Content & Server Members",
+                                color = DiscordColors.TextMuted,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Switch(
+                            checked = usePrivilegedIntents,
+                            onCheckedChange = onTogglePrivilegedIntents,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = DiscordColors.Blurple,
+                                uncheckedThumbColor = DiscordColors.TextMuted,
+                                uncheckedTrackColor = DiscordColors.BackgroundRail,
+                            ),
                         )
-                        Spacer(Modifier.width(6.dp))
-                        AppBotBadge()
+                    }
+
+                    HorizontalDivider(
+                        color = DiscordColors.Divider.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(start = 51.dp),
+                    )
+
+                    SettingsNavRow(
+                        icon = Icons.Rounded.Refresh,
+                        label = "Reconnect Gateway",
+                        value = if (latencyMs != null) "${latencyMs}ms" else null,
+                        onClick = {
+                            onReconnect()
+                            onDismiss()
+                        },
+                    )
+
+                    HorizontalDivider(
+                        color = DiscordColors.Divider.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(start = 51.dp),
+                    )
+
+                    SettingsNavRow(
+                        icon = Icons.Rounded.ContentCopy,
+                        label = if (copiedId) "Bot ID Copied!" else "Copy Bot User ID",
+                        value = botUser.id.takeLast(6),
+                        onClick = {
+                            clipboard.setText(AnnotatedString(botUser.id))
+                            copiedId = true
+                        },
+                    )
+                }
+
+                // SWITCH BOT Section
+                val others = savedBots.filterNot { it.id == botUser.id }
+                if (others.isNotEmpty()) {
+                    SettingsSection("SWITCH ACCOUNT") {
+                        others.forEachIndexed { idx, other ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onSwitchBot(other)
+                                        onDismiss()
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                UserAvatar(
+                                    imageUrl = other.avatarUrl,
+                                    fallbackInitials = other.username.take(2),
+                                    size = 36.dp,
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = other.username,
+                                    color = DiscordColors.TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                AppBotBadge()
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = DiscordColors.TextMuted,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            if (idx < others.lastIndex) {
+                                HorizontalDivider(
+                                    color = DiscordColors.Divider.copy(alpha = 0.5f),
+                                    modifier = Modifier.padding(start = 64.dp),
+                                )
+                            }
+                        }
                     }
                 }
+
+                // APP INFO Section
+                SettingsSection("APP INFO") {
+                    SettingsNavRow(
+                        icon = Icons.Rounded.Info,
+                        label = "Version",
+                        value = BuildConfig.VERSION_NAME,
+                        showChevron = false,
+                        onClick = {},
+                    )
+                    HorizontalDivider(
+                        color = DiscordColors.Divider.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(start = 51.dp),
+                    )
+                    SettingsNavRow(
+                        icon = Icons.Rounded.Wifi,
+                        label = "Discord API",
+                        value = "v10 / Gateway",
+                        showChevron = false,
+                        onClick = {},
+                    )
+                }
+
+                // Log Out Card
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(DiscordColors.BackgroundSettingsGroup)
+                        .clickable {
+                            onLogout()
+                            onDismiss()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Logout,
+                        contentDescription = "Log Out",
+                        tint = DiscordColors.RedBright,
+                        modifier = Modifier.size(21.dp),
+                    )
+                    Text(
+                        text = "Log Out",
+                        color = DiscordColors.RedBright,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSection(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = title,
+            color = DiscordColors.TextMuted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.7.sp,
+            modifier = Modifier.padding(start = 8.dp, bottom = 7.dp),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(DiscordColors.BackgroundSettingsGroup),
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsNavRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String? = null,
+    showChevron: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = showChevron) { onClick() }
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = DiscordColors.TextSecondary,
+            modifier = Modifier.size(21.dp),
+        )
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = label,
+            color = DiscordColors.TextPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+        )
+        if (!value.isNullOrBlank()) {
+            Text(
+                text = value,
+                color = DiscordColors.TextMuted,
+                fontSize = 13.5.sp,
+                modifier = Modifier.padding(end = if (showChevron) 4.dp else 0.dp),
+            )
+        }
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = DiscordColors.TextMuted,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -989,76 +1232,134 @@ fun UserProfileDialog(
     val bannerColor = user.accentColor?.let { Color(0xFF000000L or it.toLong()) }
         ?: roleColorInt?.let { Color(0xFF000000L or it.toLong()) }
         ?: DiscordColors.Blurple
+    val activity = formatActivitySummary(presence)
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(DiscordColors.BackgroundElevated),
+                .clip(RoundedCornerShape(18.dp))
+                .background(DiscordColors.BackgroundProfile),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(68.dp)
+                    .height(84.dp)
                     .background(bannerColor),
-            )
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            ) {
+                val bUrl = user.bannerUrl(512)
+                if (!bUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = bUrl,
+                        contentDescription = "Profile banner",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 16.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     UserAvatar(
-                        imageUrl = user.avatarUrl(192),
+                        imageUrl = user.avatarUrl(256),
                         fallbackInitials = displayName.take(2),
-                        size = 64.dp,
+                        size = 78.dp,
                         status = presence?.status ?: "offline",
-                        statusCutoutColor = DiscordColors.BackgroundElevated,
+                        statusCutoutColor = DiscordColors.BackgroundProfile,
+                        borderWidth = 5.dp,
+                        borderColor = DiscordColors.BackgroundProfile,
+                        modifier = Modifier.offset(y = (-36).dp),
                     )
-                    IconButton(onClick = { clipboard.setText(AnnotatedString(user.id)) }) {
+                    IconButton(
+                        onClick = { clipboard.setText(AnnotatedString(user.id)) },
+                        modifier = Modifier.offset(y = (-6).dp),
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = "Copy User ID",
                             tint = DiscordColors.TextSecondary,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset(y = (-24).dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(DiscordColors.BackgroundRail)
+                        .padding(14.dp),
                 ) {
-                    Text(
-                        text = displayName,
-                        color = DiscordColors.TextPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    if (user.bot) AppBotBadge(isVerified = user.isVerifiedBot)
-                }
-                Text(text = user.tag, color = DiscordColors.TextSecondary, fontSize = 13.sp)
-                Text(
-                    text = "ID: ${user.id}",
-                    color = DiscordColors.TextMuted,
-                    fontSize = 11.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
-                if (!isMe && !user.bot) {
-                    Spacer(Modifier.height(14.dp))
-                    Button(
-                        onClick = {
-                            onSendDm()
-                            onDismiss()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = DiscordColors.Blurple),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(Icons.Rounded.Message, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Send Direct Message")
+                        Text(
+                            text = displayName,
+                            color = DiscordColors.TextPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (user.bot) AppBotBadge(isVerified = user.isVerifiedBot)
+                    }
+                    Text(
+                        text = user.tag,
+                        color = DiscordColors.TextSecondary,
+                        fontSize = 13.5.sp,
+                    )
+                    if (!activity.isNullOrBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        HorizontalDivider(color = DiscordColors.Divider.copy(alpha = 0.5f))
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = activity,
+                            color = DiscordColors.TextMessage,
+                            fontSize = 13.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    HorizontalDivider(color = DiscordColors.Divider.copy(alpha = 0.5f))
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "USER ID",
+                        color = DiscordColors.TextMuted,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.7.sp,
+                    )
+                    Text(
+                        text = user.id,
+                        color = DiscordColors.TextSecondary,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                    if (!isMe && !user.bot) {
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = {
+                                onSendDm()
+                                onDismiss()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = DiscordColors.Blurple),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp),
+                        ) {
+                            Icon(Icons.Rounded.Message, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Send Direct Message", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }

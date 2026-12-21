@@ -29,21 +29,29 @@ object DiscordColors {
     val Divider = Color(0xFF3F4147)
 
     val TextPrimary = Color(0xFFF2F3F5)
+    val TextMessage = Color(0xFFDBDEE1)
     val TextSecondary = Color(0xFFB5BAC1)
     val TextMuted = Color(0xFF949BA4)
     val TextLink = Color(0xFF00A8FC)
+
+    val BackgroundProfile = Color(0xFF111214)
+    val BackgroundSettingsGroup = Color(0xFF2B2D31)
+    val ShimmerBase = Color(0xFF3A3C42)
+    val ShimmerHighlight = Color(0xFF4C4F59)
 
     val Green = Color(0xFF23A55A)
     val Yellow = Color(0xFFF0B232)
     val Red = Color(0xFFDA373C)
     val RedBright = Color(0xFFF23F43)
     val GreyOffline = Color(0xFF80848E)
+    val Streaming = Color(0xFF593695)
     val Fuchsia = Color(0xFFEB459E)
 
     fun statusColor(status: String?): Color = when (status) {
         "online" -> Green
         "idle" -> Yellow
         "dnd" -> RedBright
+        "streaming" -> Streaming
         else -> GreyOffline
     }
 }
