@@ -1,0 +1,8 @@
+<resources>
+    <color name="discord_blurple">#5865F2</color>
+    <color name="discord_blurple_dark">#4752C4</color>
+    <color name="discord_bg_darkest">#1E1F22</color>
+    <color name="discord_bg_sidebar">#2B2D31</color>
+    <color name="discord_bg_chat">#313338</color>
+    <color name="ic_launcher_background">#5865F2</color>
+</resources>
