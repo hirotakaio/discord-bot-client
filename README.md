@@ -23,7 +23,7 @@ A native Android (Kotlin + Jetpack Compose) client that lets you log in with a *
 
 ## Building the APK on GitHub
 
-This repository includes a GitHub Actions workflow at [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) that automatically compiles and tests the Android APK on every push/PR to `main` (and via manual **Run workflow**).
+This repository includes a GitHub Actions workflow at [`.github/workflows/build-apk.yml`](.github/workflows/build-apk.yml) that automatically compiles and tests the Android APK on every push/PR to `master` / `main` (and via manual **Run workflow**).
 
 1. Open the **Actions** tab on GitHub.
 2. Select the latest **Build Android APK** workflow run.
