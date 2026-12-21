@@ -92,6 +92,8 @@ import io.hirotaka.discordbotclient.ui.components.AppBotBadge
 import io.hirotaka.discordbotclient.ui.components.DateDivider
 import io.hirotaka.discordbotclient.ui.components.DiscordBotEmblem
 import io.hirotaka.discordbotclient.ui.components.DiscordMessageRow
+import io.hirotaka.discordbotclient.ui.components.DiscordWanderingCubes
+import io.hirotaka.discordbotclient.ui.components.MessageListShimmer
 import io.hirotaka.discordbotclient.ui.components.TypingDotsIndicator
 import io.hirotaka.discordbotclient.ui.components.UserAvatar
 import io.hirotaka.discordbotclient.ui.theme.DiscordColors
@@ -1166,7 +1168,7 @@ private fun MessageFeed(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (isLoadingOlder) {
-                        CircularProgressIndicator(color = DiscordColors.Blurple, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                        DiscordWanderingCubes(color = DiscordColors.Blurple, size = 24.dp)
                     } else {
                         TextButton(onClick = onLoadOlder) {
                             Text("Load older messages", color = DiscordColors.TextLink, fontSize = 13.sp)

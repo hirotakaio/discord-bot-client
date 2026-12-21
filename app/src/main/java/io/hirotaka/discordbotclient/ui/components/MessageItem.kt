@@ -1,5 +1,6 @@
 package io.hirotaka.discordbotclient.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,7 +30,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -98,26 +105,26 @@ fun DiscordMessageRow(
     val hasReply = message.referencedMessage != null || message.messageReference?.messageId != null
     val showHeader = !isGrouped || hasReply
 
-    val rowBg = if (isMentionedMe) DiscordColors.BlurpleSoft else Color.Transparent
+    val rowBg = if (isMentionedMe) DiscordColors.Yellow.copy(alpha = 0.08f) else Color.Transparent
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .background(rowBg)
+            .drawBehind {
+                if (isMentionedMe) {
+                    drawRect(
+                        color = DiscordColors.Yellow,
+                        topLeft = Offset.Zero,
+                        size = Size(width = 2.5.dp.toPx(), height = size.height),
+                    )
+                }
+            }
             .combinedClickable(
                 onClick = {},
                 onLongClick = { onLongPress(message) },
             ),
     ) {
-        if (isMentionedMe) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(2.5.dp)
-                    .heightIn(min = 24.dp)
-                    .background(DiscordColors.Yellow),
-            )
-        }
 
         Column(
             modifier = Modifier
@@ -288,24 +295,28 @@ private fun ReplyPreviewRow(
             .padding(start = 18.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
+        Canvas(
             modifier = Modifier
                 .width(24.dp)
-                .height(12.dp)
-                .border(
-                    width = 1.5.dp,
-                    color = DiscordColors.TextMuted.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(topStart = 8.dp),
-                )
-                .background(Color.Transparent)
-                .padding(bottom = 0.dp),
+                .height(14.dp),
         ) {
-            // Mask bottom & right border so it renders as an L-curve connector
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .padding(top = 2.dp, start = 2.dp)
-                    .background(DiscordColors.BackgroundChat),
+            val strokeW = 1.6.dp.toPx()
+            val radius = 6.dp.toPx()
+            val startX = size.width * 0.12f
+            val endX = size.width
+            val topY = size.height * 0.42f
+            val bottomY = size.height
+
+            val path = Path().apply {
+                moveTo(startX, bottomY)
+                lineTo(startX, topY + radius)
+                quadraticTo(startX, topY, startX + radius, topY)
+                lineTo(endX, topY)
+            }
+            drawPath(
+                path = path,
+                color = DiscordColors.TextMuted.copy(alpha = 0.6f),
+                style = Stroke(width = strokeW, cap = StrokeCap.Round),
             )
         }
         Spacer(Modifier.width(4.dp))
