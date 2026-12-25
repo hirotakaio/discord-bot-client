@@ -26,6 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.Message
+import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -33,11 +37,10 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Logout
-import androidx.compose.material.icons.rounded.Message
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Reply
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Wifi
@@ -96,9 +99,10 @@ import io.hirotaka.discordbotclient.ui.components.DiscordWanderingCubes
 import io.hirotaka.discordbotclient.ui.components.StatusBadgeCanvas
 import io.hirotaka.discordbotclient.ui.components.StatusDot
 import io.hirotaka.discordbotclient.ui.components.UserAvatar
+import io.hirotaka.discordbotclient.ui.components.liquidGlassSurface
 import io.hirotaka.discordbotclient.ui.theme.DiscordColors
 
-private val quickReactionEmojis = listOf("👍", "❤️", "😂", "🔥", "✅", "👀")
+private val quickReactionEmojis = listOf("😭", "😮", "🔥", "🌟", "✅", "💀", "😊")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -150,7 +154,7 @@ fun MessageActionsSheet(
                 }
             }
 
-            ActionRow(icon = Icons.Rounded.Reply, label = "Reply") {
+            ActionRow(icon = Icons.AutoMirrored.Rounded.Reply, label = "Reply") {
                 onReply()
                 onDismiss()
             }
@@ -223,6 +227,13 @@ fun BotSettingsSheet(
     var selectedActivityType by remember(currentActivityType) { mutableIntStateOf(currentActivityType) }
     var activityText by remember(currentActivityText) { mutableStateOf(currentActivityText) }
     var copiedId by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showReportBug by remember { mutableStateOf(false) }
+    val sq = searchQuery.trim().lowercase()
+
+    val runtime = Runtime.getRuntime()
+    val usedRamMb = ((runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)).coerceAtLeast(1)
+    val maxRamMb = (runtime.maxMemory() / (1024 * 1024)).coerceAtLeast(1)
 
     val bannerColor = botUser.accentColor?.let { Color(0xFF000000L or it.toLong()) }
         ?: DiscordColors.Blurple
@@ -278,6 +289,40 @@ fun BotSettingsSheet(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                 )
+            }
+
+            // Liquid Glass Search Settings Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .liquidGlassSurface(shape = RoundedCornerShape(22.dp), baseTint = Color(0xCC23252C))
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = DiscordColors.TextMuted, modifier = Modifier.size(18.dp))
+                androidx.compose.foundation.text.BasicTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = DiscordColors.TextPrimary, fontSize = 14.sp),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(DiscordColors.Blurple),
+                    decorationBox = { inner ->
+                        Box(modifier = Modifier.padding(vertical = 8.dp)) {
+                            if (searchQuery.isEmpty()) {
+                                Text("Search settings (e.g. report bug, status, ram)...", color = DiscordColors.TextMuted, fontSize = 13.5.sp)
+                            }
+                            inner()
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(26.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = DiscordColors.TextMuted, modifier = Modifier.size(15.dp))
+                    }
+                }
             }
             HorizontalDivider(color = DiscordColors.Divider.copy(alpha = 0.65f))
 
@@ -626,26 +671,51 @@ fun BotSettingsSheet(
                     }
                 }
 
+                // SUPPORT & REPORT BUG Section
+                if (sq.isEmpty() || "report bug".contains(sq) || "bug".contains(sq) || "email".contains(sq) || "feedback".contains(sq) || "support".contains(sq)) {
+                    SettingsSection("SUPPORT") {
+                        SettingsNavRow(
+                            icon = Icons.Rounded.BugReport,
+                            label = "Report Bug",
+                            value = "Email Support",
+                            onClick = { showReportBug = true },
+                        )
+                    }
+                }
+
                 // APP INFO Section
-                SettingsSection("APP INFO") {
-                    SettingsNavRow(
-                        icon = Icons.Rounded.Info,
-                        label = "Version",
-                        value = BuildConfig.VERSION_NAME,
-                        showChevron = false,
-                        onClick = {},
-                    )
-                    HorizontalDivider(
-                        color = DiscordColors.Divider.copy(alpha = 0.5f),
-                        modifier = Modifier.padding(start = 51.dp),
-                    )
-                    SettingsNavRow(
-                        icon = Icons.Rounded.Wifi,
-                        label = "Discord API",
-                        value = "v10 / Gateway",
-                        showChevron = false,
-                        onClick = {},
-                    )
+                if (sq.isEmpty() || "version".contains(sq) || "api".contains(sq) || "ram".contains(sq) || "memory".contains(sq) || "info".contains(sq)) {
+                    SettingsSection("APP INFO") {
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Info,
+                            label = "Version",
+                            value = BuildConfig.VERSION_NAME,
+                            showChevron = false,
+                            onClick = {},
+                        )
+                        HorizontalDivider(
+                            color = DiscordColors.Divider.copy(alpha = 0.5f),
+                            modifier = Modifier.padding(start = 51.dp),
+                        )
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Memory,
+                            label = "Memory (Low-RAM Mode)",
+                            value = "${usedRamMb}MB / ${maxRamMb}MB",
+                            showChevron = false,
+                            onClick = {},
+                        )
+                        HorizontalDivider(
+                            color = DiscordColors.Divider.copy(alpha = 0.5f),
+                            modifier = Modifier.padding(start = 51.dp),
+                        )
+                        SettingsNavRow(
+                            icon = Icons.Rounded.Wifi,
+                            label = "Discord API",
+                            value = "v10 / Gateway",
+                            showChevron = false,
+                            onClick = {},
+                        )
+                    }
                 }
 
                 // Log Out Card
@@ -663,7 +733,7 @@ fun BotSettingsSheet(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Logout,
+                        imageVector = Icons.AutoMirrored.Rounded.Logout,
                         contentDescription = "Log Out",
                         tint = DiscordColors.RedBright,
                         modifier = Modifier.size(21.dp),
@@ -679,6 +749,14 @@ fun BotSettingsSheet(
                 Spacer(Modifier.height(10.dp))
             }
         }
+    }
+
+    if (showReportBug) {
+        ReportBugDialog(
+            botTag = botUser.tag,
+            latencyMs = latencyMs,
+            onDismiss = { showReportBug = false },
+        )
     }
 }
 
@@ -1208,7 +1286,7 @@ private fun MemberRow(
             }
         }
         Icon(
-            imageVector = Icons.Rounded.Message,
+            imageVector = Icons.AutoMirrored.Rounded.Message,
             contentDescription = "Send DM",
             tint = DiscordColors.TextMuted,
             modifier = Modifier.size(16.dp),
@@ -1356,7 +1434,7 @@ fun UserProfileDialog(
                                 .fillMaxWidth()
                                 .height(42.dp),
                         ) {
-                            Icon(Icons.Rounded.Message, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.AutoMirrored.Rounded.Message, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Send Direct Message", fontWeight = FontWeight.SemiBold)
                         }

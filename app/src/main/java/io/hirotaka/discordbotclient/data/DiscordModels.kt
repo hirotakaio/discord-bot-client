@@ -148,6 +148,14 @@ data class DiscordGuild(
 }
 
 @Serializable
+data class PermissionOverwrite(
+    val id: String,
+    val type: Int = 0, // 0 = role, 1 = member
+    val allow: String = "0",
+    val deny: String = "0",
+)
+
+@Serializable
 data class DiscordChannel(
     val id: String,
     val type: Int = ChannelType.GUILD_TEXT,
@@ -159,6 +167,7 @@ data class DiscordChannel(
     @SerialName("parent_id") val parentId: String? = null,
     @SerialName("last_message_id") val lastMessageId: String? = null,
     val recipients: List<DiscordUser> = emptyList(),
+    @SerialName("permission_overwrites") val permissionOverwrites: List<PermissionOverwrite> = emptyList(),
 ) {
     val isDm: Boolean
         get() = type == ChannelType.DM || type == ChannelType.GROUP_DM

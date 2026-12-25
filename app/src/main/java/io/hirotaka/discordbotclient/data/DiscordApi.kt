@@ -45,6 +45,9 @@ class DiscordApi(
     suspend fun getGuildMembers(token: String, guildId: String, limit: Int = 100): List<DiscordGuildMember> =
         getJson(token, "/guilds/$guildId/members?limit=$limit")
 
+    suspend fun getGuildMember(token: String, guildId: String, userId: String): DiscordGuildMember =
+        getJson(token, "/guilds/$guildId/members/$userId")
+
     suspend fun getGuildEmojis(token: String, guildId: String): List<DiscordEmoji> =
         getJson(token, "/guilds/$guildId/emojis")
 

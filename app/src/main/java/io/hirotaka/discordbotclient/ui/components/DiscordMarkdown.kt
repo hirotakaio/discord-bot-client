@@ -5,8 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -17,6 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -30,6 +36,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.hirotaka.discordbotclient.data.GuildSnapshot
 import io.hirotaka.discordbotclient.ui.theme.DiscordColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private sealed interface MessageSegment {
     data class TextBlock(val text: String) : MessageSegment
@@ -86,22 +95,106 @@ fun DiscordFormattedText(
                 }
 
                 is MessageSegment.TextBlock -> {
-                    val trimmed = segment.text
-                    if (trimmed.isNotEmpty()) {
-                        val annotated = remember(trimmed, guild, spoilersRevealed, textColor) {
-                            parseDiscordInline(trimmed, guild, spoilersRevealed, textColor)
+                    val lines = remember(segment.text) { segment.text.split("\n") }
+                    lines.forEach { line ->
+                        when {
+                            line.startsWith("> ") || line == ">" -> {
+                                val quoteBody = line.removePrefix(">").trimStart()
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 1.dp)
+                                        .drawBehind {
+                                            drawRect(
+                                                color = DiscordColors.TextMuted.copy(alpha = 0.65f),
+                                                topLeft = Offset.Zero,
+                                                size = Size(3.dp.toPx(), size.height),
+                                            )
+                                        }
+                                        .padding(start = 10.dp),
+                                ) {
+                                    val annotated = remember(quoteBody, guild, spoilersRevealed, textColor) {
+                                        parseDiscordInline(quoteBody, guild, spoilersRevealed, textColor)
+                                    }
+                                    Text(
+                                        text = annotated,
+                                        color = textColor,
+                                        fontSize = fontSize,
+                                        lineHeight = lineHeight,
+                                    )
+                                }
+                            }
+                            line.startsWith("### ") -> {
+                                val body = line.removePrefix("### ")
+                                val annotated = remember(body, guild, spoilersRevealed, textColor) {
+                                    parseDiscordInline(body, guild, spoilersRevealed, textColor)
+                                }
+                                Text(
+                                    text = annotated,
+                                    color = textColor,
+                                    fontSize = (fontSize.value + 1.5f).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    lineHeight = (lineHeight.value + 2f).sp,
+                                )
+                            }
+                            line.startsWith("## ") -> {
+                                val body = line.removePrefix("## ")
+                                val annotated = remember(body, guild, spoilersRevealed, textColor) {
+                                    parseDiscordInline(body, guild, spoilersRevealed, textColor)
+                                }
+                                Text(
+                                    text = annotated,
+                                    color = textColor,
+                                    fontSize = (fontSize.value + 3.5f).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    lineHeight = (lineHeight.value + 4f).sp,
+                                )
+                            }
+                            line.startsWith("# ") -> {
+                                val body = line.removePrefix("# ")
+                                val annotated = remember(body, guild, spoilersRevealed, textColor) {
+                                    parseDiscordInline(body, guild, spoilersRevealed, textColor)
+                                }
+                                Text(
+                                    text = annotated,
+                                    color = textColor,
+                                    fontSize = (fontSize.value + 5.5f).sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    lineHeight = (lineHeight.value + 6f).sp,
+                                )
+                            }
+                            line.startsWith("-# ") -> {
+                                val body = line.removePrefix("-# ")
+                                val annotated = remember(body, guild, spoilersRevealed) {
+                                    parseDiscordInline(body, guild, spoilersRevealed, DiscordColors.TextMuted)
+                                }
+                                Text(
+                                    text = annotated,
+                                    color = DiscordColors.TextMuted,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                )
+                            }
+                            else -> {
+                                val normalizedLine = if (line.startsWith("- ") || line.startsWith("* ")) {
+                                    "• ${line.substring(2)}"
+                                } else line
+                                val annotated = remember(normalizedLine, guild, spoilersRevealed, textColor) {
+                                    parseDiscordInline(normalizedLine, guild, spoilersRevealed, textColor)
+                                }
+                                Text(
+                                    text = annotated,
+                                    color = textColor,
+                                    fontSize = fontSize,
+                                    lineHeight = lineHeight,
+                                    modifier = if (hasSpoiler) {
+                                        Modifier.clickable { spoilersRevealed = !spoilersRevealed }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                            }
                         }
-                        Text(
-                            text = annotated,
-                            color = textColor,
-                            fontSize = fontSize,
-                            lineHeight = lineHeight,
-                            modifier = if (hasSpoiler) {
-                                Modifier.clickable { spoilersRevealed = !spoilersRevealed }
-                            } else {
-                                Modifier
-                            },
-                        )
                     }
                 }
             }
@@ -136,9 +229,8 @@ private fun parseDiscordInline(
     spoilersRevealed: Boolean,
     baseColor: Color,
 ): AnnotatedString {
-    // First substitute mentions and custom emojis cleanly
     val tokenRegex = Regex(
-        """(\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\|\|[^|]+\|\||`[^`\n]+`|\*[^*\n]+\*|<@!?(\d+)>|<#(\d+)>|<@&(\d+)>|<a?:([a-zA-Z0-9_]+):(\d+)>|https?://[^\s<>]+)"""
+        """(\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\|\|[^|]+\|\||`[^`\n]+`|\*[^*\n]+\*|\[([^\]]+)\]\((https?://[^)\s]+)\)|<@!?(\d+)>|<#(\d+)>|<@&(\d+)>|<a?:([a-zA-Z0-9_]+):(\d+)>|<t:(\d+)(?::[a-zA-Z])?>|@(?:everyone|here)|https?://[^\s<>]+)"""
     )
     return buildAnnotatedString {
         var cursor = 0
@@ -198,7 +290,13 @@ private fun parseDiscordInline(
                     pop()
                 }
                 match.groupValues[2].isNotEmpty() -> {
-                    val userId = match.groupValues[2]
+                    // Masked link [label](url)
+                    pushStyle(SpanStyle(color = DiscordColors.TextLink, textDecoration = TextDecoration.Underline))
+                    append(match.groupValues[2])
+                    pop()
+                }
+                match.groupValues[4].isNotEmpty() -> {
+                    val userId = match.groupValues[4]
                     val name = guild?.members?.get(userId)?.effectiveName ?: "user"
                     pushStyle(
                         SpanStyle(
@@ -210,8 +308,8 @@ private fun parseDiscordInline(
                     append("@$name")
                     pop()
                 }
-                match.groupValues[3].isNotEmpty() -> {
-                    val chId = match.groupValues[3]
+                match.groupValues[5].isNotEmpty() -> {
+                    val chId = match.groupValues[5]
                     val chName = guild?.channels?.firstOrNull { it.id == chId }?.name ?: "channel"
                     pushStyle(
                         SpanStyle(
@@ -223,8 +321,8 @@ private fun parseDiscordInline(
                     append("#$chName")
                     pop()
                 }
-                match.groupValues[4].isNotEmpty() -> {
-                    val roleId = match.groupValues[4]
+                match.groupValues[6].isNotEmpty() -> {
+                    val roleId = match.groupValues[6]
                     val role = guild?.roles?.firstOrNull { it.id == roleId }
                     val roleColor = role?.color?.takeIf { it != 0 }?.let { Color(0xFF000000L or it.toLong()) }
                         ?: DiscordColors.BlurpleText
@@ -238,10 +336,34 @@ private fun parseDiscordInline(
                     append("@${role?.name ?: "role"}")
                     pop()
                 }
-                match.groupValues[5].isNotEmpty() -> {
-                    val emojiName = match.groupValues[5]
+                match.groupValues[7].isNotEmpty() -> {
+                    val emojiName = match.groupValues[7]
                     pushStyle(SpanStyle(color = DiscordColors.TextSecondary, fontStyle = FontStyle.Italic))
                     append(":$emojiName:")
+                    pop()
+                }
+                match.groupValues[9].isNotEmpty() -> {
+                    val epochSec = match.groupValues[9].toLongOrNull() ?: 0L
+                    val formatted = SimpleDateFormat("MMM d, yyyy h:mm a", Locale.getDefault())
+                        .format(Date(epochSec * 1000L))
+                    pushStyle(
+                        SpanStyle(
+                            background = DiscordColors.BackgroundInput,
+                            color = DiscordColors.TextPrimary,
+                        )
+                    )
+                    append(" $formatted ")
+                    pop()
+                }
+                token == "@everyone" || token == "@here" -> {
+                    pushStyle(
+                        SpanStyle(
+                            background = DiscordColors.BlurpleMention,
+                            color = DiscordColors.BlurpleText,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    )
+                    append(token)
                     pop()
                 }
                 token.startsWith("http://") || token.startsWith("https://") -> {

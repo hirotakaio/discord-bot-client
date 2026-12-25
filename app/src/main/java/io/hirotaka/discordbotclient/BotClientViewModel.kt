@@ -14,7 +14,9 @@ import io.hirotaka.discordbotclient.data.DiscordEmoji
 import io.hirotaka.discordbotclient.data.DiscordGateway
 import io.hirotaka.discordbotclient.data.DiscordGuild
 import io.hirotaka.discordbotclient.data.DiscordGuildMember
+import io.hirotaka.discordbotclient.data.DiscordMentionHelper
 import io.hirotaka.discordbotclient.data.DiscordMessage
+import io.hirotaka.discordbotclient.data.DiscordPermissions
 import io.hirotaka.discordbotclient.data.DiscordPresence
 import io.hirotaka.discordbotclient.data.DiscordReaction
 import io.hirotaka.discordbotclient.data.DiscordUser
@@ -114,6 +116,20 @@ data class BotUiState(
 
     val hasMoreActiveMessages: Boolean
         get() = selectedChannelId?.let { hasMoreByChannel[it] } ?: true
+
+    val canSendInActiveChannel: Boolean
+        get() {
+            val ch = activeChannel ?: return false
+            if (isHomeSelected || ch.isDm) return true
+            return DiscordPermissions.canSendMessages(currentUser?.id, activeGuild, ch)
+        }
+
+    val canReadActiveChannelHistory: Boolean
+        get() {
+            val ch = activeChannel ?: return true
+            if (isHomeSelected || ch.isDm) return true
+            return DiscordPermissions.canReadHistory(currentUser?.id, activeGuild, ch)
+        }
 }
 
 class BotClientViewModel(application: Application) : AndroidViewModel(application) {
@@ -345,8 +361,9 @@ class BotClientViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectGuild(guildId: String) {
         if (_uiState.value.selectedGuildId == guildId && !_uiState.value.isHomeSelected) return
-        val existingChannels = _uiState.value.guilds[guildId]?.channels.orEmpty()
-        val firstText = pickDefaultChannel(existingChannels)
+        val snap = _uiState.value.guilds[guildId]
+        val existingChannels = snap?.channels.orEmpty()
+        val firstText = pickDefaultChannel(existingChannels, _uiState.value.currentUser?.id, snap)
         _uiState.update {
             it.copy(
                 isHomeSelected = false,
@@ -365,7 +382,6 @@ class BotClientViewModel(application: Application) : AndroidViewModel(applicatio
                 markChannelRead(firstText.id)
             }
             // Ensure roles/members are fetched lazily if not populated
-            val snap = _uiState.value.guilds[guildId]
             if (snap != null && (snap.roles.isEmpty() || snap.members.size < 2)) {
                 viewModelScope.launch { loadGuildMembersAndRoles(guildId) }
             }
@@ -451,6 +467,7 @@ class BotClientViewModel(application: Application) : AndroidViewModel(applicatio
     private suspend fun loadGuildDetails(guildId: String, autoSelectChannel: Boolean) {
         val token = _uiState.value.activeToken
         if (token.isBlank()) return
+        val botId = _uiState.value.currentUser?.id
         try {
             val channels = runCatching { api.getGuildChannels(token, guildId) }.getOrDefault(emptyList())
             val roles = runCatching { api.getGuildRoles(token, guildId) }.getOrDefault(emptyList())
@@ -466,10 +483,18 @@ class BotClientViewModel(application: Application) : AndroidViewModel(applicatio
                 emptyList()
             }
 
+            // Always ensure bot's own member entry is present for permission calculation
+            val selfMember = if (botId != null && membersList.none { it.user?.id == botId }) {
+                runCatching { api.getGuildMember(token, guildId, botId) }.getOrNull()
+            } else null
+
             _uiState.update { state ->
                 val currentSnap = state.guilds[guildId] ?: return@update state
                 val mergedMembers = currentSnap.members.toMutableMap().apply {
                     membersList.forEach { m -> m.user?.id?.let { uid -> put(uid, m) } }
+                    if (botId != null && selfMember != null) {
+                        put(botId, selfMember)
+                    }
                 }
                 val updatedSnap = currentSnap.copy(
                     channels = if (channels.isNotEmpty()) channels else currentSnap.channels,
@@ -478,7 +503,9 @@ class BotClientViewModel(application: Application) : AndroidViewModel(applicatio
                     emojis = if (emojis.isNotEmpty()) emojis else currentSnap.emojis,
                 )
                 val shouldSelect = autoSelectChannel && state.selectedGuildId == guildId && state.selectedChannelId == null
-                val nextChannelId = if (shouldSelect) pickDefaultChannel(updatedSnap.channels)?.id else state.selectedChannelId
+                val nextChannelId = if (shouldSelect) {
+                    pickDefaultChannel(updatedSnap.channels, botId, updatedSnap)?.id
+                } else state.selectedChannelId
                 state.copy(
                     guilds = state.guilds + (guildId to updatedSnap),
                     selectedChannelId = nextChannelId,
@@ -499,6 +526,7 @@ class BotClientViewModel(application: Application) : AndroidViewModel(applicatio
     private suspend fun loadGuildMembersAndRoles(guildId: String) {
         val token = _uiState.value.activeToken
         if (token.isBlank()) return
+        val botId = _uiState.value.currentUser?.id
         val roles = runCatching { api.getGuildRoles(token, guildId) }.getOrNull()
         var unavailable = false
         val members = try {
@@ -509,10 +537,16 @@ class BotClientViewModel(application: Application) : AndroidViewModel(applicatio
         } catch (_: Exception) {
             null
         }
+        val selfMember = if (botId != null && members?.none { it.user?.id == botId } != false) {
+            runCatching { api.getGuildMember(token, guildId, botId) }.getOrNull()
+        } else null
         _uiState.update { state ->
             val snap = state.guilds[guildId] ?: return@update state
             val merged = snap.members.toMutableMap().apply {
                 members?.forEach { m -> m.user?.id?.let { put(it, m) } }
+                if (botId != null && selfMember != null) {
+                    put(botId, selfMember)
+                }
             }
             state.copy(
                 guilds = state.guilds + (guildId to snap.copy(
@@ -588,13 +622,22 @@ class BotClientViewModel(application: Application) : AndroidViewModel(applicatio
         val state = _uiState.value
         val chId = state.selectedChannelId ?: return
         if (trimmed.isEmpty() || state.isSendingMessage) return
+        if (!state.canSendInActiveChannel) {
+            _uiState.update { it.copy(errorMessage = "You do not have permission to send messages in this channel.") }
+            return
+        }
+        val resolvedContent = DiscordMentionHelper.resolveOutgoingMentions(
+            raw = trimmed,
+            guild = state.activeGuild,
+            currentUserId = state.currentUser?.id,
+        )
 
         val editing = state.editingMessage
         if (editing != null) {
             viewModelScope.launch {
                 _uiState.update { it.copy(isSendingMessage = true) }
                 try {
-                    val updated = api.editMessage(state.activeToken, chId, editing.id, trimmed)
+                    val updated = api.editMessage(state.activeToken, chId, editing.id, resolvedContent)
                     upsertMessage(updated)
                     _uiState.update { it.copy(isSendingMessage = false, editingMessage = null) }
                 } catch (e: Exception) {
@@ -611,7 +654,7 @@ class BotClientViewModel(application: Application) : AndroidViewModel(applicatio
                 val sent = api.sendMessage(
                     token = state.activeToken,
                     channelId = chId,
-                    content = trimmed,
+                    content = resolvedContent,
                     replyToMessageId = reply?.id,
                     guildId = state.selectedGuildId,
                 )
@@ -810,7 +853,7 @@ class BotClientViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     val order = if (gid in state.guildOrder) state.guildOrder else state.guildOrder + gid
                     val autoCh = if (state.selectedGuildId == gid && state.selectedChannelId == null) {
-                        pickDefaultChannel(merged.channels)?.id
+                        pickDefaultChannel(merged.channels, state.currentUser?.id, merged)?.id
                     } else {
                         state.selectedChannelId
                     }
@@ -1060,8 +1103,17 @@ class BotClientViewModel(application: Application) : AndroidViewModel(applicatio
                 currentList.toMutableList().apply { this[idx] = message }
             } else {
                 (currentList + message).sortedBy { it.id.toULongOrNull() ?: 0UL }
+            }.let { list ->
+                if (list.size > MAX_MESSAGES_PER_CHANNEL) list.takeLast(MAX_MESSAGES_PER_CHANNEL) else list
             }
-            state.copy(messagesByChannel = state.messagesByChannel + (message.channelId to nextList))
+            val nextMap = (state.messagesByChannel + (message.channelId to nextList)).let { map ->
+                if (map.size > MAX_CACHED_CHANNELS) {
+                    val activeId = state.selectedChannelId
+                    val toEvict = map.keys.firstOrNull { it != activeId && it != message.channelId }
+                    if (toEvict != null) map - toEvict else map
+                } else map
+            }
+            state.copy(messagesByChannel = nextMap)
         }
     }
 
@@ -1089,9 +1141,16 @@ class BotClientViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun pickDefaultChannel(channels: List<DiscordChannel>): DiscordChannel? {
+    private fun pickDefaultChannel(
+        channels: List<DiscordChannel>,
+        userId: String?,
+        guild: GuildSnapshot?,
+    ): DiscordChannel? {
         return channels
-            .filter { it.type == ChannelType.GUILD_TEXT || it.type == ChannelType.GUILD_ANNOUNCEMENT }
+            .filter {
+                (it.type == ChannelType.GUILD_TEXT || it.type == ChannelType.GUILD_ANNOUNCEMENT) &&
+                    DiscordPermissions.canViewChannel(userId, guild, it)
+            }
             .sortedBy { it.position }
             .firstOrNull()
     }
@@ -1099,5 +1158,10 @@ class BotClientViewModel(application: Application) : AndroidViewModel(applicatio
     override fun onCleared() {
         super.onCleared()
         gateway.disconnect()
+    }
+
+    companion object {
+        private const val MAX_MESSAGES_PER_CHANNEL = 150
+        private const val MAX_CACHED_CHANNELS = 10
     }
 }
