@@ -42,6 +42,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import platform.Foundation.HTTPBody
+import platform.Foundation.HTTPMethod
 import platform.Foundation.NSData
 import platform.Foundation.NSHTTPURLResponse
 import platform.Foundation.NSMutableURLRequest
@@ -50,6 +52,7 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSURLSession
 import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.create
+import platform.Foundation.dataTaskWithRequest
 import platform.Foundation.dataUsingEncoding
 import platform.Foundation.setValue
 import platform.UIKit.UIViewController
@@ -87,15 +90,17 @@ private fun sendIosBugReport(
     }.toString()
 
     val request = NSMutableURLRequest.requestWithURL(url)
-    request.setHTTPMethod("POST")
+    request.HTTPMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField = "Content-Type")
     request.setValue("application/json", forHTTPHeaderField = "Accept")
     request.setValue(IOS_ORIGIN_URL, forHTTPHeaderField = "Origin")
     request.setValue(IOS_REFERER_URL, forHTTPHeaderField = "Referer")
     val bodyStr = NSString.create(string = payload)
-    request.setHTTPBody(bodyStr.dataUsingEncoding(NSUTF8StringEncoding))
+    request.HTTPBody = bodyStr.dataUsingEncoding(NSUTF8StringEncoding)
 
-    val task = NSURLSession.sharedSession.dataTaskWithRequest(request) { data, response, error ->
+    val task = NSURLSession.sharedSession.dataTaskWithRequest(
+        request = request,
+        completionHandler = { data, response, error ->
         dispatch_async(dispatch_get_main_queue()) {
             if (error != null) {
                 onResult(false, error.localizedDescription)
@@ -122,7 +127,8 @@ private fun sendIosBugReport(
                 onResult(false, msg)
             }
         }
-    }
+        },
+    )
     task.resume()
 }
 
