@@ -47,6 +47,7 @@ object DiscordIntents {
         GUILDS or
             GUILD_MEMBERS or
             GUILD_EMOJIS_AND_STICKERS or
+            GUILD_PRESENCES or
             GUILD_MESSAGES or
             GUILD_MESSAGE_REACTIONS or
             GUILD_MESSAGE_TYPING or

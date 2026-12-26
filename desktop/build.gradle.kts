@@ -31,6 +31,7 @@ sourceSets {
                 "io/hirotaka/discordbotclient/data/DiscordGateway.kt",
                 "io/hirotaka/discordbotclient/data/DiscordPermissions.kt",
                 "io/hirotaka/discordbotclient/data/DiscordMentionHelper.kt",
+                "io/hirotaka/discordbotclient/data/BugReportSender.kt",
                 "io/hirotaka/discordbotclient/desktop/**",
                 "io/hirotaka/discordbotclient/data/DesktopTokenStore.kt",
             )

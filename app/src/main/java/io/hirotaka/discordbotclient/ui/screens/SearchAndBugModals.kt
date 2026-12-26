@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -68,14 +69,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,6 +85,8 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import io.hirotaka.discordbotclient.BotUiState
 import io.hirotaka.discordbotclient.BuildConfig
+import io.hirotaka.discordbotclient.data.BugAttachmentPart
+import io.hirotaka.discordbotclient.data.BugReportSender
 import io.hirotaka.discordbotclient.data.ChannelType
 import io.hirotaka.discordbotclient.data.DiscordChannel
 import io.hirotaka.discordbotclient.data.DiscordEmoji
@@ -98,8 +100,7 @@ import io.hirotaka.discordbotclient.ui.components.UserAvatar
 import io.hirotaka.discordbotclient.ui.components.liquidGlassSurface
 import io.hirotaka.discordbotclient.ui.components.smoothSpringPress
 import io.hirotaka.discordbotclient.ui.theme.DiscordColors
-
-const val BUG_REPORT_EMAIL = "jasperfiesta2@gmail.com"
+import kotlinx.coroutines.launch
 
 private enum class SearchFilter(val label: String) {
     ALL("All"),
@@ -384,13 +385,15 @@ fun ReportBugDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
 
     var bugTitle by remember { mutableStateOf("") }
     var detailedDescription by remember { mutableStateOf("") }
     var includeDiagnostics by remember { mutableStateOf(true) }
     var attachments by remember { mutableStateOf<List<Pair<Uri, String>>>(emptyList()) }
+    var isSending by remember { mutableStateOf(false) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
+    var errorNotice by remember { mutableStateOf<String?>(null) }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -464,8 +467,8 @@ fun ReportBugDialog(
                 ) {
                     Icon(Icons.Rounded.Email, contentDescription = null, tint = DiscordColors.BlurpleText, modifier = Modifier.size(20.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Reports are sent directly to", color = DiscordColors.TextMuted, fontSize = 11.5.sp)
-                        Text(BUG_REPORT_EMAIL, color = DiscordColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Direct Bug Report", color = DiscordColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Sent directly to the developer — no email app needed.", color = DiscordColors.TextMuted, fontSize = 11.5.sp)
                     }
                 }
 
@@ -585,6 +588,21 @@ fun ReportBugDialog(
                     )
                 }
 
+                AnimatedVisibility(visible = errorNotice != null, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(DiscordColors.Red.copy(alpha = 0.22f))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = null, tint = DiscordColors.RedBright, modifier = Modifier.size(18.dp))
+                        Text(errorNotice.orEmpty(), color = Color(0xFFFFB8BA), fontSize = 12.5.sp)
+                    }
+                }
+
                 AnimatedVisibility(visible = statusNotice != null, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
                     Row(
                         modifier = Modifier
@@ -604,13 +622,12 @@ fun ReportBugDialog(
 
                 Button(
                     onClick = {
-                        val subject = "[Bug Report] ${bugTitle.trim().ifBlank { "Discord Bot Client Issue" }}"
-                        val body = buildString {
-                            appendLine("Detailed Description:")
-                            appendLine(detailedDescription.trim().ifBlank { "(No description provided)" })
-                            if (includeDiagnostics) {
-                                appendLine()
-                                appendLine("--- Diagnostics ---")
+                        if (isSending) return@Button
+                        isSending = true
+                        statusNotice = null
+                        errorNotice = null
+                        val diag = if (includeDiagnostics) {
+                            buildString {
                                 appendLine("App Version: ${BuildConfig.VERSION_NAME}")
                                 appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
                                 appendLine("OS: Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
@@ -618,53 +635,50 @@ fun ReportBugDialog(
                                 if (botTag != null) appendLine("Bot: $botTag")
                                 if (latencyMs != null) appendLine("Gateway Ping: ${latencyMs}ms")
                             }
-                        }
-                        val sent = runCatching {
-                            val intent = if (attachments.size > 1) {
-                                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                                    type = "*/*"
-                                    putExtra(Intent.EXTRA_EMAIL, arrayOf(BUG_REPORT_EMAIL))
-                                    putExtra(Intent.EXTRA_SUBJECT, subject)
-                                    putExtra(Intent.EXTRA_TEXT, body)
-                                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(attachments.map { it.first }))
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                            } else if (attachments.size == 1) {
-                                Intent(Intent.ACTION_SEND).apply {
-                                    type = "*/*"
-                                    putExtra(Intent.EXTRA_EMAIL, arrayOf(BUG_REPORT_EMAIL))
-                                    putExtra(Intent.EXTRA_SUBJECT, subject)
-                                    putExtra(Intent.EXTRA_TEXT, body)
-                                    putExtra(Intent.EXTRA_STREAM, attachments.first().first)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                            } else {
-                                Intent(Intent.ACTION_SENDTO).apply {
-                                    data = Uri.parse("mailto:$BUG_REPORT_EMAIL")
-                                    putExtra(Intent.EXTRA_SUBJECT, subject)
-                                    putExtra(Intent.EXTRA_TEXT, body)
-                                }
-                            }
-                            context.startActivity(Intent.createChooser(intent, "Send Bug Report to $BUG_REPORT_EMAIL"))
-                        }.isSuccess
+                        } else null
 
-                        if (sent) {
-                            statusNotice = "Opening email app to send report to $BUG_REPORT_EMAIL..."
-                        } else {
-                            clipboard.setText(AnnotatedString("To: $BUG_REPORT_EMAIL\nSubject: $subject\n\n$body"))
-                            statusNotice = "No email app found — bug report copied to clipboard for $BUG_REPORT_EMAIL."
+                        scope.launch {
+                            val parts = attachments.mapNotNull { (uri, name) ->
+                                runCatching {
+                                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                                        ?: return@runCatching null
+                                    val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                                    BugAttachmentPart(name, mime, bytes)
+                                }.getOrNull()
+                            }
+                            val result = BugReportSender.sendDirect(
+                                title = bugTitle,
+                                description = detailedDescription,
+                                diagnostics = diag,
+                                attachments = parts,
+                            )
+                            isSending = false
+                            result.onSuccess {
+                                statusNotice = "Bug report sent directly to the developer! Thank you."
+                                bugTitle = ""
+                                detailedDescription = ""
+                                attachments = emptyList()
+                            }.onFailure { err ->
+                                errorNotice = err.message ?: "Failed to send bug report. Check internet connection."
+                            }
                         }
                     },
-                    enabled = detailedDescription.isNotBlank() || bugTitle.isNotBlank(),
+                    enabled = !isSending && (detailedDescription.isNotBlank() || bugTitle.isNotBlank()),
                     colors = ButtonDefaults.buttonColors(containerColor = DiscordColors.Blurple),
                     shape = RoundedCornerShape(50),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp),
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Report Bug", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    if (isSending) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Sending Report...", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    } else {
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Report Bug", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    }
                 }
             }
         }

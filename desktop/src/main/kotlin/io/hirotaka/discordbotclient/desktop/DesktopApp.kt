@@ -816,7 +816,7 @@ private fun DesktopSettingsDialog(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            if (q.isEmpty() || "report bug".contains(q) || "bug".contains(q) || "email".contains(q)) {
+            if (q.isEmpty() || "report bug".contains(q) || "bug".contains(q) || "feedback".contains(q)) {
                 Button(
                     onClick = onOpenReportBug,
                     colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Blurple),
@@ -824,7 +824,7 @@ private fun DesktopSettingsDialog(
                 ) {
                     Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Report Bug (Email $BUG_REPORT_EMAIL)", fontWeight = FontWeight.SemiBold)
+                    Text("Report Bug", fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -859,9 +859,11 @@ private fun DesktopReportBugDialog(
     latencyMs: Long?,
     onDismiss: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     val attachments = remember { mutableStateListOf<File>() }
+    var isSending by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -880,7 +882,7 @@ private fun DesktopReportBugDialog(
                 IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close", tint = DesktopColors.TextMuted) }
             }
 
-            Text("Emails directly to $BUG_REPORT_EMAIL", color = DesktopColors.TextMuted, fontSize = 12.5.sp)
+            Text("Sent directly to the developer — no email app needed.", color = DesktopColors.TextMuted, fontSize = 12.5.sp)
 
             OutlinedTextField(
                 value = title,
@@ -928,31 +930,46 @@ private fun DesktopReportBugDialog(
 
             Button(
                 onClick = {
-                    val subject = URLEncoder.encode("[Bug Report] ${title.ifBlank { "Desktop Issue" }}", "UTF-8").replace("+", "%20")
-                    val fullBody = buildString {
-                        appendLine("Detailed Description:")
-                        appendLine(description)
-                        appendLine()
+                    if (isSending) return@Button
+                    isSending = true
+                    notice = null
+                    val diag = buildString {
                         appendLine("OS: ${System.getProperty("os.name")} ${System.getProperty("os.version")}")
                         if (botTag != null) appendLine("Bot: $botTag")
                         if (latencyMs != null) appendLine("Ping: ${latencyMs}ms")
-                        if (attachments.isNotEmpty()) {
-                            appendLine("Attached files: ${attachments.joinToString { it.absolutePath }}")
+                    }
+                    scope.launch {
+                        val parts = attachments.mapNotNull { file ->
+                            runCatching {
+                                io.hirotaka.discordbotclient.data.BugAttachmentPart(
+                                    filename = file.name,
+                                    mimeType = "application/octet-stream",
+                                    bytes = file.readBytes(),
+                                )
+                            }.getOrNull()
+                        }
+                        val res = io.hirotaka.discordbotclient.data.BugReportSender.sendDirect(
+                            title = title,
+                            description = description,
+                            diagnostics = diag,
+                            attachments = parts,
+                        )
+                        isSending = false
+                        res.onSuccess {
+                            notice = "Bug report sent directly to the developer! Thank you."
+                            title = ""
+                            description = ""
+                            attachments.clear()
+                        }.onFailure { err ->
+                            notice = err.message ?: "Failed to send bug report."
                         }
                     }
-                    val bodyEnc = URLEncoder.encode(fullBody, "UTF-8").replace("+", "%20")
-                    runCatching {
-                        Desktop.getDesktop().mail(URI("mailto:$BUG_REPORT_EMAIL?subject=$subject&body=$bodyEnc"))
-                        notice = "Opened default mail client for $BUG_REPORT_EMAIL."
-                    }.onFailure {
-                        notice = "Could not open mail client — please email $BUG_REPORT_EMAIL."
-                    }
                 },
-                enabled = description.isNotBlank() || title.isNotBlank(),
+                enabled = !isSending && (description.isNotBlank() || title.isNotBlank()),
                 colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Blurple),
                 modifier = Modifier.fillMaxWidth().height(44.dp),
             ) {
-                Text("Report Bug", fontWeight = FontWeight.Bold)
+                Text(if (isSending) "Sending..." else "Report Bug", fontWeight = FontWeight.Bold)
             }
         }
     }
