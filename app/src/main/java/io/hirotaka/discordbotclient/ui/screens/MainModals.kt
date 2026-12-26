@@ -1147,31 +1147,84 @@ fun MemberListSheet(
                 }.thenBy { it.effectiveName.lowercase() }
             )
     }
-    val onlineMembers = members.filter {
-        val st = guild.presences[it.user!!.id]?.status
-        st == "online" || st == "idle" || st == "dnd"
+
+    // Group by hoisted roles (highest position first), then Online, then Offline
+    val groupedMembers = remember(members, guild.roles, guild.presences) {
+        val groups = mutableListOf<Pair<String, List<DiscordGuildMember>>>()
+        val assigned = mutableSetOf<String>()
+
+        val hoistedRoles = guild.roles.filter { it.hoist }.sortedByDescending { it.position }
+        for (role in hoistedRoles) {
+            val roleMembers = members.filter { m ->
+                val uid = m.user!!.id
+                if (uid in assigned) return@filter false
+                val st = guild.presences[uid]?.status
+                val isOnline = st == "online" || st == "idle" || st == "dnd"
+                // Show online members (or all members if presences aren't available) in hoisted role groups
+                val hasPresences = guild.presences.isNotEmpty()
+                (if (hasPresences) isOnline else true) && role.id in m.roles
+            }
+            if (roleMembers.isNotEmpty()) {
+                groups += "${role.name} — ${roleMembers.size}" to roleMembers
+                roleMembers.forEach { assigned += it.user!!.id }
+            }
+        }
+
+        val remaining = members.filter { it.user!!.id !in assigned }
+        val onlineRemaining = remaining.filter {
+            val st = guild.presences[it.user!!.id]?.status
+            st == "online" || st == "idle" || st == "dnd"
+        }
+        val offlineRemaining = remaining.filterNot { it in onlineRemaining }
+
+        if (onlineRemaining.isNotEmpty()) {
+            groups += "Online — ${onlineRemaining.size}" to onlineRemaining
+        }
+        if (offlineRemaining.isNotEmpty()) {
+            val label = if (onlineRemaining.isEmpty() && groups.isEmpty()) "Members — ${offlineRemaining.size}"
+            else "Offline — ${offlineRemaining.size}"
+            groups += label to offlineRemaining
+        }
+        groups
     }
-    val otherMembers = members.filterNot { it in onlineMembers }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DiscordColors.BackgroundSidebar,
+        containerColor = DiscordColors.BackgroundProfile,
         contentColor = DiscordColors.TextPrimary,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 260.dp, max = 560.dp)
+                .heightIn(min = 280.dp, max = 600.dp)
                 .padding(bottom = 20.dp),
         ) {
-            Text(
-                text = "${guild.guild.name} — Members",
-                color = DiscordColors.TextPrimary,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${guild.guild.name} — Members",
+                        color = DiscordColors.TextPrimary,
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    val onlineCount = members.count {
+                        val st = guild.presences[it.user!!.id]?.status
+                        st == "online" || st == "idle" || st == "dnd"
+                    }
+                    Text(
+                        text = if (onlineCount > 0) "$onlineCount Online • ${members.size} Loaded" else "${members.size} Members",
+                        color = DiscordColors.TextMuted,
+                        fontSize = 11.5.sp,
+                    )
+                }
+            }
             if (membersUnavailable) {
                 Text(
                     text = "Server Members Intent is disabled — showing recently active authors.",
@@ -1180,44 +1233,46 @@ fun MemberListSheet(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
-            HorizontalDivider(color = DiscordColors.Divider, modifier = Modifier.padding(top = 6.dp))
+            HorizontalDivider(color = DiscordColors.Divider.copy(alpha = 0.6f), modifier = Modifier.padding(top = 6.dp))
 
-            LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                if (onlineMembers.isNotEmpty()) {
-                    item {
-                        MemberGroupHeader("ONLINE — ${onlineMembers.size}")
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                groupedMembers.forEach { (header, groupList) ->
+                    item(key = "hdr_$header") {
+                        MemberGroupHeader(header)
                     }
-                    items(onlineMembers, key = { "on_${it.user!!.id}" }) { member ->
-                        MemberRow(
-                            member = member,
-                            guild = guild,
-                            presence = guild.presences[member.user!!.id],
-                            onClick = {
-                                onStartDm(member.user)
-                                onDismiss()
-                            },
-                        )
+                    item(key = "card_$header") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(DiscordColors.BackgroundSettingsGroup),
+                        ) {
+                            groupList.forEachIndexed { idx, member ->
+                                MemberRow(
+                                    member = member,
+                                    guild = guild,
+                                    presence = guild.presences[member.user!!.id],
+                                    onClick = {
+                                        onStartDm(member.user)
+                                        onDismiss()
+                                    },
+                                )
+                                if (idx < groupList.lastIndex) {
+                                    HorizontalDivider(
+                                        color = DiscordColors.Divider.copy(alpha = 0.45f),
+                                        modifier = Modifier.padding(start = 62.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-                if (otherMembers.isNotEmpty()) {
-                    item {
-                        MemberGroupHeader(
-                            if (onlineMembers.isEmpty()) "MEMBERS — ${otherMembers.size}"
-                            else "OFFLINE — ${otherMembers.size}"
-                        )
-                    }
-                    items(otherMembers, key = { "off_${it.user!!.id}" }) { member ->
-                        MemberRow(
-                            member = member,
-                            guild = guild,
-                            presence = guild.presences[member.user!!.id],
-                            onClick = {
-                                onStartDm(member.user)
-                                onDismiss()
-                            },
-                        )
-                    }
-                }
+                item { Spacer(Modifier.height(10.dp)) }
             }
         }
     }
@@ -1228,10 +1283,9 @@ private fun MemberGroupHeader(title: String) {
     Text(
         text = title,
         color = DiscordColors.TextMuted,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 0.7.sp,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 0.dp),
     )
 }
 
@@ -1246,51 +1300,70 @@ private fun MemberRow(
     val colorInt = guild.memberColor(user.id)
     val nameColor = colorInt?.let { Color(0xFF000000L or it.toLong()) } ?: DiscordColors.TextPrimary
     val activity = formatActivitySummary(presence)
+    val status = presence?.status ?: "offline"
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(horizontal = 16.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .clickable { onClick() },
     ) {
-        UserAvatar(
-            imageUrl = user.avatarUrl(96),
-            fallbackInitials = member.effectiveName.take(2),
-            size = 36.dp,
-            status = presence?.status ?: "offline",
-            statusCutoutColor = DiscordColors.BackgroundSidebar,
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Text(
-                    text = member.effectiveName,
-                    color = nameColor,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-                if (user.bot) AppBotBadge(isVerified = user.isVerifiedBot)
-            }
-            if (!activity.isNullOrBlank()) {
-                Text(
-                    text = activity,
-                    color = DiscordColors.TextMuted,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                )
-            }
+        // Subtle banner/accent gradient on the right side like Discord mobile profile cards
+        val bannerUrl = user.bannerUrl(256)
+        if (!bannerUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = bannerUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.22f,
+                modifier = Modifier
+                    .matchParentSize(),
+            )
         }
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.Message,
-            contentDescription = "Send DM",
-            tint = DiscordColors.TextMuted,
-            modifier = Modifier.size(16.dp),
-        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            UserAvatar(
+                imageUrl = user.avatarUrl(96),
+                fallbackInitials = member.effectiveName.take(2),
+                size = 38.dp,
+                status = status,
+                statusCutoutColor = DiscordColors.BackgroundSettingsGroup,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = member.effectiveName,
+                        color = nameColor,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                    if (user.bot) AppBotBadge(isVerified = user.isVerifiedBot)
+                }
+                if (!activity.isNullOrBlank()) {
+                    Text(
+                        text = activity,
+                        color = DiscordColors.TextMuted,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Message,
+                contentDescription = "Send DM",
+                tint = DiscordColors.TextMuted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
 

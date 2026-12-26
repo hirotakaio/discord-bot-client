@@ -105,7 +105,7 @@ private fun IosDiscordBotApp() {
                     }
                 } else {
                     Text(
-                        text = "Emails directly to jasperfiesta2@gmail.com",
+                        text = "Sent directly to the developer.",
                         color = Color(0xFF949BA4),
                         fontSize = 12.sp,
                     )
