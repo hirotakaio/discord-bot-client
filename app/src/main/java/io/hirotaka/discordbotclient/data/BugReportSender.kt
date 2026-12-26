@@ -5,13 +5,17 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
 data class BugAttachmentPart(
@@ -29,8 +33,59 @@ object BugReportSender {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    private val bootstrapClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private fun resolveViaDoh(hostname: String): List<InetAddress> {
+        val urls = listOf(
+            "https://1.1.1.1/dns-query?name=$hostname&type=A",
+            "https://dns.google/resolve?name=$hostname&type=A",
+        )
+        for (dohUrl in urls) {
+            val resolved = runCatching {
+                val req = Request.Builder()
+                    .url(dohUrl)
+                    .header("Accept", "application/dns-json")
+                    .build()
+                bootstrapClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val body = resp.body?.string().orEmpty()
+                    val root = json.parseToJsonElement(body).jsonObject
+                    val answers = root["Answer"]?.jsonArray ?: return@use emptyList()
+                    answers.mapNotNull { el ->
+                        val obj = el.jsonObject
+                        val type = obj["type"]?.jsonPrimitive?.contentOrNull
+                        val data = obj["data"]?.jsonPrimitive?.contentOrNull
+                        if (type == "1" && !data.isNullOrBlank()) {
+                            runCatching { InetAddress.getByName(data) }.getOrNull()
+                        } else {
+                            null
+                        }
+                    }
+                }
+            }.getOrDefault(emptyList())
+            if (resolved.isNotEmpty()) return resolved
+        }
+        return emptyList()
+    }
+
+    private val fallbackDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrNull()
+            if (!system.isNullOrEmpty()) return system
+            val doh = resolveViaDoh(hostname)
+            if (doh.isNotEmpty()) return doh
+            throw UnknownHostException("Unable to reach the bug report server. Check your internet connection and try again.")
+        }
+    }
+
     private val client by lazy {
         OkHttpClient.Builder()
+            .dns(fallbackDns)
             .connectTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
