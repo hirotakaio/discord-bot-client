@@ -59,7 +59,8 @@ import platform.UIKit.UIViewController
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 
-private const val IOS_BUG_REPORT_ENDPOINT = "https://formsubmit.co/ajax/jasperfiesta2@gmail.com"
+private const val IOS_BUG_REPORT_ENDPOINT = "https://api.web3forms.com/submit"
+private const val IOS_BUG_REPORT_KEY = "e1057c46-9625-4053-a0c8-f585f0ba1e20"
 private const val IOS_ORIGIN_URL = "https://github.com"
 private const val IOS_REFERER_URL = "https://github.com/hirotakaio/discord-bot-client"
 private val iosJson = Json { ignoreUnknownKeys = true }
@@ -82,11 +83,12 @@ private fun sendIosBugReport(
     val cleanTitle = title.trim().ifBlank { "Discord Bot Client Issue" }
     val cleanDesc = description.trim().ifBlank { "(No description provided)" }
     val payload = buildJsonObject {
-        put("_subject", "[Bug Report] $cleanTitle")
-        put("_captcha", "false")
-        put("_template", "table")
+        put("access_key", IOS_BUG_REPORT_KEY)
+        put("subject", "[Bug Report] $cleanTitle")
+        put("from_name", "Discord Bot Client")
         put("title", cleanTitle)
         put("message", "$cleanDesc\n\n--- Diagnostics ---\nPlatform: iOS")
+        put("botcheck", "")
     }.toString()
 
     val request = NSMutableURLRequest.requestWithURL(url)
@@ -95,6 +97,7 @@ private fun sendIosBugReport(
     request.setValue("application/json", forHTTPHeaderField = "Accept")
     request.setValue(IOS_ORIGIN_URL, forHTTPHeaderField = "Origin")
     request.setValue(IOS_REFERER_URL, forHTTPHeaderField = "Referer")
+    request.setValue("DiscordBotClient/1.2.1", forHTTPHeaderField = "User-Agent")
     val bodyStr = NSString.create(string = payload)
     request.HTTPBody = bodyStr.dataUsingEncoding(NSUTF8StringEncoding)
 
@@ -111,19 +114,19 @@ private fun sendIosBugReport(
             val raw = data?.let { d: NSData ->
                 NSString.create(data = d, encoding = NSUTF8StringEncoding)?.toString()
             }.orEmpty()
-            if (code !in 200L..299L) {
-                onResult(false, "Submission failed (HTTP $code).")
+            val parsed = runCatching { iosJson.parseToJsonElement(raw).jsonObject }.getOrNull()
+            if (parsed == null) {
+                onResult(false, "Bug report service error (HTTP $code). Please try again later.")
                 return@dispatch_async
             }
-            val parsed = runCatching { iosJson.parseToJsonElement(raw).jsonObject }.getOrNull()
-            val successPrimitive = parsed?.get("success")?.jsonPrimitive
+            val successPrimitive = parsed["success"]?.jsonPrimitive
             val ok = successPrimitive?.booleanOrNull
                 ?: successPrimitive?.contentOrNull.equals("true", ignoreCase = true)
-            if (ok) {
+            if (code in 200L..299L && ok) {
                 onResult(true, "Bug report sent directly to the developer! Thank you.")
             } else {
-                val msg = parsed?.get("message")?.jsonPrimitive?.contentOrNull
-                    ?: "Bug report service rejected the submission."
+                val msg = parsed["message"]?.jsonPrimitive?.contentOrNull
+                    ?: "Submission failed (HTTP $code)."
                 onResult(false, msg)
             }
         }

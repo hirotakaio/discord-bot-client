@@ -25,11 +25,11 @@ data class BugAttachmentPart(
 )
 
 object BugReportSender {
-    private const val ENDPOINT = "https://formsubmit.co/ajax/jasperfiesta2@gmail.com"
+    private const val ENDPOINT = "https://api.web3forms.com/submit"
+    private const val ACCESS_KEY = "e1057c46-9625-4053-a0c8-f585f0ba1e20"
     private const val ORIGIN_URL = "https://github.com"
     private const val REFERER_URL = "https://github.com/hirotakaio/discord-bot-client"
-    private const val CLIENT_USER_AGENT =
-        "Mozilla/5.0 (compatible; DiscordBotClient/1.2; +https://github.com/hirotakaio/discord-bot-client)"
+    private const val CLIENT_USER_AGENT = "DiscordBotClient/1.2.1"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -112,11 +112,12 @@ object BugReportSender {
 
             val bodyBuilder = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
-                .addFormDataPart("_subject", subject)
-                .addFormDataPart("_captcha", "false")
-                .addFormDataPart("_template", "table")
+                .addFormDataPart("access_key", ACCESS_KEY)
+                .addFormDataPart("subject", subject)
+                .addFormDataPart("from_name", "Discord Bot Client")
                 .addFormDataPart("title", cleanTitle)
                 .addFormDataPart("message", fullMessage)
+                .addFormDataPart("botcheck", "")
 
             attachments.forEachIndexed { index, part ->
                 val fieldName = if (index == 0) "attachment" else "attachment_$index"
@@ -139,17 +140,19 @@ object BugReportSender {
 
             client.newCall(request).execute().use { resp ->
                 val rawBody = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    error("Submission failed (HTTP ${resp.code}): ${rawBody.take(200)}")
-                }
                 val parsed = runCatching { json.parseToJsonElement(rawBody).jsonObject }.getOrNull()
-                    ?: error("Unexpected server response: ${rawBody.take(180)}")
+                if (parsed == null) {
+                    if (!resp.isSuccessful) {
+                        error("Bug report service error (HTTP ${resp.code}). Please try again later.")
+                    }
+                    error("Unexpected response from bug report service. Please try again.")
+                }
                 val successPrimitive = parsed["success"]?.jsonPrimitive
                 val isSuccess = successPrimitive?.booleanOrNull
                     ?: successPrimitive?.contentOrNull.equals("true", ignoreCase = true)
-                if (!isSuccess) {
+                if (!resp.isSuccessful || !isSuccess) {
                     val serverMessage = parsed["message"]?.jsonPrimitive?.contentOrNull
-                        ?: "Bug report service rejected the submission."
+                        ?: "Submission failed (HTTP ${resp.code})."
                     error(serverMessage)
                 }
             }

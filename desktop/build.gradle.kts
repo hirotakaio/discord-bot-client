@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "io.hirotaka.discordbotclient"
-version = "1.2.0"
+version = "1.2.1"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_17
@@ -55,7 +55,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "DiscordBotClient"
-            packageVersion = "1.2.0"
+            packageVersion = "1.2.1"
             description = "Discord Bot Client for Windows, macOS, and Linux"
             vendor = "Hirotaka"
             includeAllModules = true
