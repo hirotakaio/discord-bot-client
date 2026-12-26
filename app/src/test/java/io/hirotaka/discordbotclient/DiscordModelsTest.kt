@@ -1,11 +1,20 @@
 package io.hirotaka.discordbotclient
 
 import io.hirotaka.discordbotclient.data.ActivityTypeOptions
+import io.hirotaka.discordbotclient.data.ChannelType
 import io.hirotaka.discordbotclient.data.DiscordActivity
+import io.hirotaka.discordbotclient.data.DiscordChannel
 import io.hirotaka.discordbotclient.data.DiscordGuild
+import io.hirotaka.discordbotclient.data.DiscordGuildMember
+import io.hirotaka.discordbotclient.data.DiscordMentionHelper
+import io.hirotaka.discordbotclient.data.DiscordPermissions
 import io.hirotaka.discordbotclient.data.DiscordPresence
+import io.hirotaka.discordbotclient.data.DiscordRole
 import io.hirotaka.discordbotclient.data.DiscordTimestamp
 import io.hirotaka.discordbotclient.data.DiscordUser
+import io.hirotaka.discordbotclient.data.GuildSnapshot
+import io.hirotaka.discordbotclient.data.MentionTriggerType
+import io.hirotaka.discordbotclient.data.PermissionOverwrite
 import io.hirotaka.discordbotclient.data.UserFlags
 import io.hirotaka.discordbotclient.data.formatActivitySummary
 import io.hirotaka.discordbotclient.data.normalizeBotToken
@@ -56,5 +65,66 @@ class DiscordModelsTest {
             activities = listOf(DiscordActivity(name = "chess", type = ActivityTypeOptions.PLAYING)),
         )
         assertEquals("Playing chess", formatActivitySummary(p))
+    }
+
+    @Test
+    fun channelPermissionsHideAndLockWorkCorrectly() {
+        val guildId = "100"
+        val botId = "999"
+        val everyoneRole = DiscordRole(
+            id = guildId,
+            name = "@everyone",
+            permissions = (DiscordPermissions.VIEW_CHANNEL or DiscordPermissions.SEND_MESSAGES).toString(),
+        )
+        val hiddenChannel = DiscordChannel(
+            id = "201",
+            type = ChannelType.GUILD_TEXT,
+            name = "secret-admin",
+            permissionOverwrites = listOf(
+                PermissionOverwrite(
+                    id = guildId,
+                    type = 0,
+                    deny = DiscordPermissions.VIEW_CHANNEL.toString(),
+                )
+            ),
+        )
+        val readOnlyChannel = DiscordChannel(
+            id = "202",
+            type = ChannelType.GUILD_TEXT,
+            name = "rules",
+            permissionOverwrites = listOf(
+                PermissionOverwrite(
+                    id = guildId,
+                    type = 0,
+                    deny = DiscordPermissions.SEND_MESSAGES.toString(),
+                )
+            ),
+        )
+        val snap = GuildSnapshot(
+            guild = DiscordGuild(id = guildId, name = "Test"),
+            channels = listOf(hiddenChannel, readOnlyChannel),
+            roles = listOf(everyoneRole),
+            members = mapOf(botId to DiscordGuildMember(user = DiscordUser(id = botId, username = "Bot", bot = true))),
+        )
+        assertFalse(DiscordPermissions.canViewChannel(botId, snap, hiddenChannel))
+        assertTrue(DiscordPermissions.canViewChannel(botId, snap, readOnlyChannel))
+        assertFalse(DiscordPermissions.canSendMessages(botId, snap, readOnlyChannel))
+    }
+
+    @Test
+    fun mentionAndChannelTriggerResolution() {
+        val guildId = "100"
+        val user = DiscordUser(id = "555", username = "Hirotaka")
+        val ch = DiscordChannel(id = "777", type = ChannelType.GUILD_TEXT, name = "general")
+        val snap = GuildSnapshot(
+            guild = DiscordGuild(id = guildId, name = "Test"),
+            channels = listOf(ch),
+            members = mapOf(user.id to DiscordGuildMember(user = user)),
+        )
+        val trigAt = DiscordMentionHelper.findActiveTrigger("Hello @hir")
+        assertNotNull(trigAt)
+        assertEquals(MentionTriggerType.USER_OR_ROLE, trigAt!!.type)
+        val resolved = DiscordMentionHelper.resolveOutgoingMentions("Hi @Hirotaka check #general", snap, null)
+        assertEquals("Hi <@555> check <#777>", resolved)
     }
 }

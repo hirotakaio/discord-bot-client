@@ -2,7 +2,13 @@ package io.hirotaka.discordbotclient.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -31,20 +38,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tag
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
@@ -81,11 +91,14 @@ import io.hirotaka.discordbotclient.data.DiscordChannel
 import io.hirotaka.discordbotclient.data.DiscordEmbed
 import io.hirotaka.discordbotclient.data.DiscordEmoji
 import io.hirotaka.discordbotclient.data.DiscordGuild
+import io.hirotaka.discordbotclient.data.DiscordMentionHelper
 import io.hirotaka.discordbotclient.data.DiscordMessage
+import io.hirotaka.discordbotclient.data.DiscordPermissions
 import io.hirotaka.discordbotclient.data.DiscordTimestamp
 import io.hirotaka.discordbotclient.data.DiscordUser
 import io.hirotaka.discordbotclient.data.GatewayConnectionState
 import io.hirotaka.discordbotclient.data.GuildSnapshot
+import io.hirotaka.discordbotclient.data.MentionSuggestion
 import io.hirotaka.discordbotclient.data.SavedBotAccount
 import io.hirotaka.discordbotclient.data.SavedDmEntry
 import io.hirotaka.discordbotclient.ui.components.AppBotBadge
@@ -93,9 +106,10 @@ import io.hirotaka.discordbotclient.ui.components.DateDivider
 import io.hirotaka.discordbotclient.ui.components.DiscordBotEmblem
 import io.hirotaka.discordbotclient.ui.components.DiscordMessageRow
 import io.hirotaka.discordbotclient.ui.components.DiscordWanderingCubes
-import io.hirotaka.discordbotclient.ui.components.MessageListShimmer
 import io.hirotaka.discordbotclient.ui.components.TypingDotsIndicator
 import io.hirotaka.discordbotclient.ui.components.UserAvatar
+import io.hirotaka.discordbotclient.ui.components.liquidGlassSurface
+import io.hirotaka.discordbotclient.ui.components.smoothSpringPress
 import io.hirotaka.discordbotclient.ui.theme.DiscordColors
 import kotlinx.coroutines.launch
 
@@ -139,6 +153,8 @@ fun MainChatScreen(
     var showNewDmDialog by remember { mutableStateOf(false) }
     var showPins by remember { mutableStateOf(false) }
     var showMembers by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var showEmojiPicker by remember { mutableStateOf(false) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     var inspectedUser by remember { mutableStateOf<DiscordUser?>(null) }
 
@@ -171,6 +187,7 @@ fun MainChatScreen(
                     },
                     onNewDmClick = { showNewDmDialog = true },
                     onToggleCategory = onToggleCategory,
+                    onOpenSearch = { showSearch = true },
                     onOpenSettings = { showSettings = true },
                 )
             }
@@ -189,6 +206,7 @@ fun MainChatScreen(
                 guildName = state.activeGuild?.guild?.name,
                 isHome = state.isHomeSelected,
                 onMenuClick = { scope.launch { drawerState.open() } },
+                onSearchClick = { showSearch = true },
                 onRefreshClick = onRefreshChannel,
                 onPinsClick = {
                     onLoadPins()
@@ -394,26 +412,83 @@ fun MainChatScreen(
                 }
             }
 
-            // Message composer
+            // Message composer (with permission check & @mention/#channel/:emoji autocomplete)
             if (state.activeChannel != null) {
-                DiscordComposer(
-                    channelName = state.activeChannel!!.displayName,
-                    isDm = state.activeChannel!!.isDm,
-                    text = composerText,
-                    isSending = state.isSendingMessage,
-                    isEditing = state.editingMessage != null,
-                    onTextChange = {
-                        composerText = it
-                        if (it.isNotEmpty()) onTyping()
-                    },
-                    onAddEmbedClick = { showEmbedBuilder = true },
-                    onSendClick = {
-                        if (composerText.isNotBlank()) {
-                            onSendMessage(composerText)
-                            composerText = ""
-                        }
-                    },
-                )
+                if (!state.canSendInActiveChannel && state.editingMessage == null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .liquidGlassSurface(shape = RoundedCornerShape(22.dp), baseTint = Color(0xCC23252C))
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = "Locked",
+                            tint = DiscordColors.TextMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "You do not have permission to send messages in this channel.",
+                            color = DiscordColors.TextMuted,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                } else {
+                    val activeTrigger = remember(composerText) {
+                        DiscordMentionHelper.findActiveTrigger(composerText)
+                    }
+                    val suggestions = remember(activeTrigger, state.activeGuild, state.currentUser?.id) {
+                        if (activeTrigger != null) {
+                            DiscordMentionHelper.buildSuggestions(
+                                trigger = activeTrigger,
+                                guild = state.activeGuild,
+                                currentUserId = state.currentUser?.id,
+                            )
+                        } else emptyList()
+                    }
+
+                    AnimatedVisibility(
+                        visible = activeTrigger != null && suggestions.isNotEmpty(),
+                        enter = fadeIn() + slideInVertically(
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium),
+                            initialOffsetY = { it / 2 },
+                        ),
+                        exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+                    ) {
+                        MentionAutocompletePopup(
+                            suggestions = suggestions,
+                            onSelect = { suggestion ->
+                                activeTrigger?.let { trig ->
+                                    composerText = DiscordMentionHelper.applySuggestion(composerText, trig, suggestion)
+                                }
+                            },
+                        )
+                    }
+
+                    DiscordComposer(
+                        channelName = state.activeChannel!!.displayName,
+                        isDm = state.activeChannel!!.isDm,
+                        text = composerText,
+                        isSending = state.isSendingMessage,
+                        isEditing = state.editingMessage != null,
+                        onTextChange = {
+                            composerText = it
+                            if (it.isNotEmpty()) onTyping()
+                        },
+                        onAddEmbedClick = { showEmbedBuilder = true },
+                        onEmojiClick = { showEmojiPicker = true },
+                        onSendClick = {
+                            if (composerText.isNotBlank()) {
+                                onSendMessage(composerText)
+                                composerText = ""
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -508,6 +583,37 @@ fun MainChatScreen(
             onDismiss = { previewImageUrl = null },
         )
     }
+
+    if (showSearch) {
+        GlobalSearchDialog(
+            state = state,
+            onDismiss = { showSearch = false },
+            onSelectGuildAndChannel = { gid, chId ->
+                if (state.selectedGuildId != gid || state.isHomeSelected) {
+                    onSelectGuild(gid)
+                }
+                onSelectChannel(chId)
+                scope.launch { drawerState.close() }
+            },
+            onSelectMember = { user ->
+                inspectedUser = user
+            },
+        )
+    }
+
+    if (showEmojiPicker) {
+        EmojiPickerSheet(
+            guildEmojis = state.activeGuild?.emojis.orEmpty(),
+            onDismiss = { showEmojiPicker = false },
+            onPickEmoji = { emojiText ->
+                composerText = if (composerText.isEmpty() || composerText.endsWith(" ")) {
+                    composerText + emojiText
+                } else {
+                    "$composerText $emojiText"
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -519,6 +625,7 @@ private fun DiscordDrawerContent(
     onSelectDm: (String) -> Unit,
     onNewDmClick: () -> Unit,
     onToggleCategory: (String) -> Unit,
+    onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     Column(
@@ -571,7 +678,7 @@ private fun DiscordDrawerContent(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(topStart = 14.dp))
+                    .clip(RoundedCornerShape(topStart = 16.dp))
                     .background(DiscordColors.BackgroundSidebar),
             ) {
                 if (state.isHomeSelected) {
@@ -586,11 +693,13 @@ private fun DiscordDrawerContent(
                     if (guildSnap != null) {
                         GuildChannelsSidebar(
                             snapshot = guildSnap,
+                            currentUserId = state.currentUser?.id,
                             selectedChannelId = state.selectedChannelId,
                             unreadChannelIds = state.unreadChannelIds,
                             collapsedCategoryIds = state.collapsedCategoryIds,
                             onSelectChannel = onSelectChannel,
                             onToggleCategory = onToggleCategory,
+                            onOpenSearch = onOpenSearch,
                         )
                     } else {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -601,13 +710,14 @@ private fun DiscordDrawerContent(
             }
         }
 
-        // Bottom Bot Account Dock
+        // Floating Liquid Glass Profile & Settings Dock (Photo 8 style)
         state.currentUser?.let { bot ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(DiscordColors.BackgroundElevated)
-                    .clickable { onOpenSettings() }
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .liquidGlassSurface(shape = RoundedCornerShape(22.dp), baseTint = Color(0xCC1E2027))
+                    .smoothSpringPress(onClick = onOpenSettings)
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -616,7 +726,7 @@ private fun DiscordDrawerContent(
                     fallbackInitials = bot.username.take(2),
                     size = 36.dp,
                     status = state.botStatus,
-                    statusCutoutColor = DiscordColors.BackgroundElevated,
+                    statusCutoutColor = Color(0xFF1E2027),
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -647,12 +757,20 @@ private fun DiscordDrawerContent(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onOpenSettings) {
+                IconButton(onClick = onOpenSearch, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = DiscordColors.TextSecondary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = "Bot Settings",
                         tint = DiscordColors.TextSecondary,
-                        modifier = Modifier.size(21.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
@@ -859,18 +977,23 @@ private fun DmSidebar(
 @Composable
 private fun GuildChannelsSidebar(
     snapshot: GuildSnapshot,
+    currentUserId: String?,
     selectedChannelId: String?,
     unreadChannelIds: Set<String>,
     collapsedCategoryIds: Set<String>,
     onSelectChannel: (String) -> Unit,
     onToggleCategory: (String) -> Unit,
+    onOpenSearch: () -> Unit,
 ) {
     val categories = remember(snapshot.channels) {
         snapshot.channels.filter { it.type == ChannelType.GUILD_CATEGORY }.sortedBy { it.position }
     }
-    val nonCategoryChannels = remember(snapshot.channels) {
+    val nonCategoryChannels = remember(snapshot.channels, snapshot.roles, snapshot.members, currentUserId) {
         snapshot.channels
-            .filter { it.type != ChannelType.GUILD_CATEGORY }
+            .filter { ch ->
+                ch.type != ChannelType.GUILD_CATEGORY &&
+                    DiscordPermissions.canViewChannel(currentUserId, snapshot, ch)
+            }
             .sortedWith(compareBy<DiscordChannel> { it.type }.thenBy { it.position })
     }
     val uncategorized = remember(nonCategoryChannels) {
@@ -893,9 +1016,35 @@ private fun GuildChannelsSidebar(
             )
             snapshot.guild.displayMemberCount?.let { count ->
                 Text(
-                    text = "$count Members",
+                    text = "$count Members • Community",
                     color = DiscordColors.TextMuted,
                     fontSize = 11.5.sp,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            // Photo 8 Search pill button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(50))
+                    .background(DiscordColors.BackgroundRail)
+                    .clickable { onOpenSearch() }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = "Search",
+                    tint = DiscordColors.TextMuted,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Search",
+                    color = DiscordColors.TextMuted,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
                 )
             }
         }
@@ -910,6 +1059,7 @@ private fun GuildChannelsSidebar(
                     channel = ch,
                     selected = ch.id == selectedChannelId,
                     unread = ch.id in unreadChannelIds,
+                    isPrivate = DiscordPermissions.isChannelLockedForEveryone(snapshot, ch),
                     onClick = { if (ch.isMessageable) onSelectChannel(ch.id) },
                 )
             }
@@ -955,6 +1105,7 @@ private fun GuildChannelsSidebar(
                             channel = ch,
                             selected = ch.id == selectedChannelId,
                             unread = ch.id in unreadChannelIds,
+                            isPrivate = DiscordPermissions.isChannelLockedForEveryone(snapshot, ch),
                             onClick = { if (ch.isMessageable) onSelectChannel(ch.id) },
                         )
                     }
@@ -969,12 +1120,14 @@ private fun ChannelRow(
     channel: DiscordChannel,
     selected: Boolean,
     unread: Boolean,
+    isPrivate: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val icon = when (channel.type) {
-        ChannelType.GUILD_ANNOUNCEMENT -> Icons.Rounded.Campaign
-        ChannelType.GUILD_VOICE, ChannelType.GUILD_STAGE_VOICE -> Icons.Rounded.VolumeUp
-        ChannelType.GUILD_FORUM, ChannelType.GUILD_MEDIA -> Icons.Rounded.Forum
+    val icon = when {
+        isPrivate && channel.type == ChannelType.GUILD_TEXT -> Icons.Rounded.Lock
+        channel.type == ChannelType.GUILD_ANNOUNCEMENT -> Icons.Rounded.Campaign
+        channel.type == ChannelType.GUILD_VOICE || channel.type == ChannelType.GUILD_STAGE_VOICE -> Icons.AutoMirrored.Rounded.VolumeUp
+        channel.type == ChannelType.GUILD_FORUM || channel.type == ChannelType.GUILD_MEDIA -> Icons.Rounded.Forum
         else -> Icons.Rounded.Tag
     }
     val textColor = when {
@@ -999,7 +1152,7 @@ private fun ChannelRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .background(if (selected) DiscordColors.BackgroundSelected else Color.Transparent)
                 .clickable(enabled = channel.isMessageable) { onClick() }
                 .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -1010,7 +1163,7 @@ private fun ChannelRow(
                 imageVector = icon,
                 contentDescription = null,
                 tint = textColor,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(18.dp),
             )
             Text(
                 text = channel.displayName,
@@ -1019,6 +1172,7 @@ private fun ChannelRow(
                 fontWeight = if (selected || unread) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
         }
     }
@@ -1030,6 +1184,7 @@ private fun ChatTopBar(
     guildName: String?,
     isHome: Boolean,
     onMenuClick: () -> Unit,
+    onSearchClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onPinsClick: () -> Unit,
     onMembersClick: () -> Unit,
@@ -1073,6 +1228,9 @@ private fun ChatTopBar(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+                IconButton(onClick = onSearchClick) {
+                    Icon(Icons.Rounded.Search, contentDescription = "Search", tint = DiscordColors.TextSecondary, modifier = Modifier.size(20.dp))
                 }
                 IconButton(onClick = onRefreshClick) {
                     Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = DiscordColors.TextSecondary, modifier = Modifier.size(20.dp))
@@ -1229,6 +1387,108 @@ private fun isMessageGrouped(older: DiscordMessage?, current: DiscordMessage): B
 }
 
 @Composable
+private fun MentionAutocompletePopup(
+    suggestions: List<MentionSuggestion>,
+    onSelect: (MentionSuggestion) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .heightIn(max = 220.dp)
+            .liquidGlassSurface(shape = RoundedCornerShape(16.dp), baseTint = Color(0xE01E2027)),
+        contentPadding = PaddingValues(vertical = 6.dp),
+    ) {
+        items(suggestions, key = { it.key }) { item ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(item) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                when (item) {
+                    is MentionSuggestion.MemberItem -> {
+                        UserAvatar(
+                            imageUrl = item.user.avatarUrl(64),
+                            fallbackInitials = item.displayName.take(2),
+                            size = 28.dp,
+                        )
+                        val nameColor = item.roleColor?.let { Color(0xFF000000L or it.toLong()) }
+                            ?: DiscordColors.TextPrimary
+                        Text(
+                            text = item.displayName,
+                            color = nameColor,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (item.user.bot) AppBotBadge(isVerified = item.user.isVerifiedBot)
+                        Text(item.user.tag, color = DiscordColors.TextMuted, fontSize = 11.5.sp)
+                    }
+                    is MentionSuggestion.RoleItem -> {
+                        val roleColor = item.role.color.takeIf { it != 0 }?.let { Color(0xFF000000L or it.toLong()) }
+                            ?: DiscordColors.BlurpleText
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(roleColor),
+                        )
+                        Text(
+                            text = item.label,
+                            color = roleColor,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("Role", color = DiscordColors.TextMuted, fontSize = 11.5.sp)
+                    }
+                    is MentionSuggestion.SpecialMentionItem -> {
+                        Icon(Icons.Rounded.AlternateEmail, contentDescription = null, tint = DiscordColors.BlurpleText, modifier = Modifier.size(18.dp))
+                        Text(item.label, color = DiscordColors.BlurpleText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(item.sublabel.orEmpty(), color = DiscordColors.TextMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    is MentionSuggestion.ChannelItem -> {
+                        Icon(Icons.Rounded.Tag, contentDescription = null, tint = DiscordColors.TextMuted, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = item.channel.displayName,
+                            color = DiscordColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        item.categoryName?.let {
+                            Text(it, color = DiscordColors.TextMuted, fontSize = 11.5.sp, maxLines = 1)
+                        }
+                    }
+                    is MentionSuggestion.EmojiItem -> {
+                        val url = item.emoji.imageUrl()
+                        if (url != null) {
+                            AsyncImage(model = url, contentDescription = item.emoji.name, modifier = Modifier.size(24.dp))
+                        } else {
+                            Text(item.unicodeFallback ?: "?", fontSize = 18.sp)
+                        }
+                        Text(
+                            text = ":${item.emoji.name}:",
+                            color = DiscordColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun DiscordComposer(
     channelName: String,
     isDm: Boolean,
@@ -1237,6 +1497,7 @@ private fun DiscordComposer(
     isEditing: Boolean,
     onTextChange: (String) -> Unit,
     onAddEmbedClick: () -> Unit,
+    onEmojiClick: () -> Unit,
     onSendClick: () -> Unit,
 ) {
     val canSend = text.isNotBlank() && !isSending
@@ -1263,35 +1524,53 @@ private fun DiscordComposer(
             )
         }
 
-        Box(
+        Row(
             modifier = Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(22.dp))
                 .background(DiscordColors.BackgroundInput)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (text.isEmpty()) {
-                Text(
-                    text = if (isEditing) "Edit message..."
-                    else if (isDm) "Message @$channelName" else "Message #$channelName",
-                    color = DiscordColors.TextMuted,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 4.dp),
+            ) {
+                if (text.isEmpty()) {
+                    Text(
+                        text = if (isEditing) "Edit message..."
+                        else if (isDm) "Message @$channelName" else "Message #$channelName",
+                        color = DiscordColors.TextMuted,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = text,
+                    onValueChange = onTextChange,
+                    textStyle = TextStyle(
+                        color = DiscordColors.TextPrimary,
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
+                    ),
+                    cursorBrush = SolidColor(DiscordColors.Blurple),
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            BasicTextField(
-                value = text,
-                onValueChange = onTextChange,
-                textStyle = TextStyle(
-                    color = DiscordColors.TextPrimary,
-                    fontSize = 15.sp,
-                    lineHeight = 20.sp,
-                ),
-                cursorBrush = SolidColor(DiscordColors.Blurple),
-                maxLines = 5,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            IconButton(
+                onClick = onEmojiClick,
+                modifier = Modifier.size(30.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.EmojiEmotions,
+                    contentDescription = "Emoji",
+                    tint = DiscordColors.TextSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
 
         Box(

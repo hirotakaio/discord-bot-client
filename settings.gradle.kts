@@ -22,3 +22,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "DiscordBotClient"
 include(":app")
+include(":desktop")
+include(":shared")
