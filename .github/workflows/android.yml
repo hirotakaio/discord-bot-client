@@ -1,0 +1,104 @@
+name: Android Build (APK)
+
+on:
+  push:
+    branches: [main, master, "feat/**"]
+    tags: ["v*"]
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/android.yml"
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: Build & Test Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Decode release keystore (if configured)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.jks"
+            echo "KEYSTORE_PATH=${{ runner.temp }}/release.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run unit tests & build APKs
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --build-cache --no-daemon
+
+      - name: Stage APK assets
+        run: |
+          mkdir -p release-assets
+          cp app/build/outputs/apk/debug/app-debug.apk release-assets/DiscordBotClient-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk release-assets/DiscordBotClient-release.apk
+          ls -lh release-assets
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DiscordBotClient-debug-apk
+          path: release-assets/DiscordBotClient-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DiscordBotClient-release-apk
+          path: release-assets/DiscordBotClient-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish APKs to GitHub Release
+        if: github.event_name != 'pull_request' && (github.ref_name == 'main' || github.ref_name == 'master' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION_NAME="$(sed -nE 's/.*packageVersion\s*=\s*"([^"]+)".*/\1/p' desktop/build.gradle.kts | head -n1)"
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
+            TAG_NAME="v${VERSION_NAME:-1.2.0}"
+          fi
+          gh release view "$TAG_NAME" >/dev/null 2>&1 || \
+            gh release create "$TAG_NAME" --title "Discord Bot Client ${TAG_NAME}" --target "$GITHUB_SHA" --generate-notes --latest
+          gh release upload "$TAG_NAME" release-assets/* --clobber

@@ -33,12 +33,99 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.ComposeUIViewController
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import platform.Foundation.NSData
+import platform.Foundation.NSHTTPURLResponse
+import platform.Foundation.NSMutableURLRequest
+import platform.Foundation.NSString
 import platform.Foundation.NSURL
-import platform.UIKit.UIApplication
+import platform.Foundation.NSURLSession
+import platform.Foundation.NSUTF8StringEncoding
+import platform.Foundation.HTTPBody
+import platform.Foundation.HTTPMethod
+import platform.Foundation.create
+import platform.Foundation.dataTaskWithRequest
+import platform.Foundation.dataUsingEncoding
+import platform.Foundation.setValue
 import platform.UIKit.UIViewController
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
+
+private const val IOS_BUG_REPORT_ENDPOINT = "https://formsubmit.co/ajax/jasperfiesta2@gmail.com"
+private const val IOS_ORIGIN_URL = "https://github.com"
+private const val IOS_REFERER_URL = "https://github.com/hirotakaio/discord-bot-client"
+private val iosJson = Json { ignoreUnknownKeys = true }
 
 fun MainViewController(): UIViewController = ComposeUIViewController {
     IosDiscordBotApp()
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private fun sendIosBugReport(
+    title: String,
+    description: String,
+    onResult: (Boolean, String) -> Unit,
+) {
+    val url = NSURL.URLWithString(IOS_BUG_REPORT_ENDPOINT)
+    if (url == null) {
+        onResult(false, "Invalid bug report endpoint.")
+        return
+    }
+    val cleanTitle = title.trim().ifBlank { "Discord Bot Client Issue" }
+    val cleanDesc = description.trim().ifBlank { "(No description provided)" }
+    val payload = buildJsonObject {
+        put("_subject", "[Bug Report] $cleanTitle")
+        put("_captcha", "false")
+        put("_template", "table")
+        put("title", cleanTitle)
+        put("message", "$cleanDesc\n\n--- Diagnostics ---\nPlatform: iOS")
+    }.toString()
+
+    val request = NSMutableURLRequest.requestWithURL(url)
+    request.HTTPMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField = "Content-Type")
+    request.setValue("application/json", forHTTPHeaderField = "Accept")
+    request.setValue(IOS_ORIGIN_URL, forHTTPHeaderField = "Origin")
+    request.setValue(IOS_REFERER_URL, forHTTPHeaderField = "Referer")
+    val bodyStr = NSString.create(string = payload)
+    request.HTTPBody = bodyStr.dataUsingEncoding(NSUTF8StringEncoding)
+
+    val task = NSURLSession.sharedSession.dataTaskWithRequest(request) { data, response, error ->
+        dispatch_async(dispatch_get_main_queue()) {
+            if (error != null) {
+                onResult(false, error.localizedDescription)
+                return@dispatch_async
+            }
+            val httpResp = response as? NSHTTPURLResponse
+            val code = httpResp?.statusCode ?: 0L
+            val raw = data?.let { d: NSData ->
+                NSString.create(data = d, encoding = NSUTF8StringEncoding)?.toString()
+            }.orEmpty()
+            if (code !in 200L..299L) {
+                onResult(false, "Submission failed (HTTP $code).")
+                return@dispatch_async
+            }
+            val parsed = runCatching { iosJson.parseToJsonElement(raw).jsonObject }.getOrNull()
+            val successPrimitive = parsed?.get("success")?.jsonPrimitive
+            val ok = successPrimitive?.booleanOrNull
+                ?: successPrimitive?.contentOrNull.equals("true", ignoreCase = true)
+            if (ok) {
+                onResult(true, "Bug report sent directly to the developer! Thank you.")
+            } else {
+                val msg = parsed?.get("message")?.jsonPrimitive?.contentOrNull
+                    ?: "Bug report service rejected the submission."
+                onResult(false, msg)
+            }
+        }
+    }
+    task.resume()
 }
 
 @Composable
@@ -47,6 +134,9 @@ private fun IosDiscordBotApp() {
     var showBugReport by remember { mutableStateOf(false) }
     var bugTitle by remember { mutableStateOf("") }
     var bugDesc by remember { mutableStateOf("") }
+    var isSending by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var isError by remember { mutableStateOf(false) }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -97,7 +187,10 @@ private fun IosDiscordBotApp() {
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Button(
-                        onClick = { showBugReport = true },
+                        onClick = {
+                            notice = null
+                            showBugReport = true
+                        },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF383A40)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -105,7 +198,7 @@ private fun IosDiscordBotApp() {
                     }
                 } else {
                     Text(
-                        text = "Sent directly to the developer.",
+                        text = "Sent directly to the developer — no email app needed.",
                         color = Color(0xFF949BA4),
                         fontSize = 12.sp,
                     )
@@ -123,6 +216,13 @@ private fun IosDiscordBotApp() {
                         minLines = 4,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    notice?.let {
+                        Text(
+                            text = it,
+                            color = if (isError) Color(0xFFF23F43) else Color(0xFF23A55A),
+                            fontSize = 12.5.sp,
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { showBugReport = false },
@@ -133,15 +233,24 @@ private fun IosDiscordBotApp() {
                         }
                         Button(
                             onClick = {
-                                val url = NSURL.URLWithString("mailto:jasperfiesta2@gmail.com?subject=Bug%20Report")
-                                if (url != null) {
-                                    UIApplication.sharedApplication.openURL(url)
+                                if (isSending) return@Button
+                                isSending = true
+                                notice = null
+                                sendIosBugReport(bugTitle, bugDesc) { ok, message ->
+                                    isSending = false
+                                    isError = !ok
+                                    notice = message
+                                    if (ok) {
+                                        bugTitle = ""
+                                        bugDesc = ""
+                                    }
                                 }
                             },
+                            enabled = !isSending && (bugTitle.isNotBlank() || bugDesc.isNotBlank()),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5865F2)),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text("Report Bug", color = Color.White)
+                            Text(if (isSending) "Sending..." else "Report Bug", color = Color.White)
                         }
                     }
                 }

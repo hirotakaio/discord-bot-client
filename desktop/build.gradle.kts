@@ -53,21 +53,32 @@ compose.desktop {
         mainClass = "io.hirotaka.discordbotclient.desktop.DesktopAppKt"
 
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "DiscordBotClient"
             packageVersion = "1.2.0"
             description = "Discord Bot Client for Windows, macOS, and Linux"
             vendor = "Hirotaka"
+            includeAllModules = true
 
             linux {
                 packageName = "discord-bot-client"
+                menuGroup = "Network"
+                shortcut = true
+                appCategory = "Network"
             }
             windows {
+                menu = true
                 menuGroup = "Discord Bot Client"
+                shortcut = true
+                dirChooser = true
+                perUserInstall = true
+                console = false
                 upgradeUuid = "8d3e4f9a-5b2c-4e1a-9f6d-1c2b3a4d5e6f"
             }
             macOS {
                 bundleID = "io.hirotaka.discordbotclient"
+                dockName = "Discord Bot Client"
+                appCategory = "public.app-category.social-networking"
             }
         }
     }

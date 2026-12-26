@@ -97,7 +97,6 @@ import java.net.URI
 import java.net.URLEncoder
 import javax.swing.JFileChooser
 
-private const val BUG_REPORT_EMAIL = "jasperfiesta2@gmail.com"
 private const val MAX_DESKTOP_MESSAGES = 150
 
 private object DesktopColors {
@@ -131,23 +130,51 @@ fun Modifier.desktopLiquidGlass(shape: RoundedCornerShape = RoundedCornerShape(1
         shape = shape,
     )
 
-fun main() = application {
-    Window(
-        onCloseRequest = ::exitApplication,
-        title = "Discord Bot Client",
-        state = rememberWindowState(width = 1220.dp, height = 800.dp),
-    ) {
-        MaterialTheme(
-            colorScheme = darkColorScheme(
-                primary = DesktopColors.Blurple,
-                background = DesktopColors.Chat,
-                surface = DesktopColors.Sidebar,
-                onBackground = DesktopColors.TextPrimary,
-                onSurface = DesktopColors.TextPrimary,
-            )
-        ) {
-            DesktopBotClientApp()
+private fun recordDesktopCrash(throwable: Throwable) {
+    runCatching {
+        val logFile = File(System.getProperty("user.home"), ".discord-bot-client/crash.log")
+        logFile.parentFile?.mkdirs()
+        logFile.appendText(
+            "\n=== ${java.time.Instant.now()} ===\n${throwable.stackTraceToString()}\n"
+        )
+    }
+    runCatching {
+        javax.swing.JOptionPane.showMessageDialog(
+            null,
+            "Discord Bot Client failed to start:\n${throwable.message ?: throwable.javaClass.simpleName}\n\nDetails saved to ~/.discord-bot-client/crash.log",
+            "Discord Bot Client Error",
+            javax.swing.JOptionPane.ERROR_MESSAGE,
+        )
+    }
+}
+
+fun main() {
+    Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
+        recordDesktopCrash(throwable)
+    }
+    try {
+        application {
+            Window(
+                onCloseRequest = ::exitApplication,
+                title = "Discord Bot Client",
+                state = rememberWindowState(width = 1220.dp, height = 800.dp),
+            ) {
+                MaterialTheme(
+                    colorScheme = darkColorScheme(
+                        primary = DesktopColors.Blurple,
+                        background = DesktopColors.Chat,
+                        surface = DesktopColors.Sidebar,
+                        onBackground = DesktopColors.TextPrimary,
+                        onSurface = DesktopColors.TextPrimary,
+                    )
+                ) {
+                    DesktopBotClientApp()
+                }
+            }
         }
+    } catch (t: Throwable) {
+        recordDesktopCrash(t)
+        throw t
     }
 }
 
@@ -865,6 +892,7 @@ private fun DesktopReportBugDialog(
     val attachments = remember { mutableStateListOf<File>() }
     var isSending by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var isError by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -926,7 +954,13 @@ private fun DesktopReportBugDialog(
                 Text("• ${file.name} (${file.length() / 1024} KB)", color = DesktopColors.TextMuted, fontSize = 12.sp)
             }
 
-            notice?.let { Text(it, color = DesktopColors.Green, fontSize = 12.5.sp) }
+            notice?.let {
+                Text(
+                    text = it,
+                    color = if (isError) DesktopColors.RedBright else DesktopColors.Green,
+                    fontSize = 12.5.sp,
+                )
+            }
 
             Button(
                 onClick = {
@@ -956,11 +990,13 @@ private fun DesktopReportBugDialog(
                         )
                         isSending = false
                         res.onSuccess {
+                            isError = false
                             notice = "Bug report sent directly to the developer! Thank you."
                             title = ""
                             description = ""
                             attachments.clear()
                         }.onFailure { err ->
+                            isError = true
                             notice = err.message ?: "Failed to send bug report."
                         }
                     }

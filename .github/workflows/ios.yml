@@ -1,0 +1,84 @@
+name: iOS Build (XCFramework)
+
+on:
+  push:
+    branches: [main, master, "feat/**"]
+    tags: ["v*"]
+    paths:
+      - "shared/**"
+      - "iosApp/**"
+      - "gradle/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "shared/**"
+      - "iosApp/**"
+      - "gradle/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  ios:
+    name: Build iOS XCFramework
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build iOS XCFramework
+        run: |
+          chmod +x gradlew
+          ./gradlew :shared:assembleDiscordBotSharedXCFramework --build-cache --no-daemon
+
+      - name: Stage & Verify iOS Framework
+        run: |
+          mkdir -p ios-assets
+          zip -r ios-assets/DiscordBotClient-iOS-XCFramework.zip shared/build/XCFrameworks/release/DiscordBotShared.xcframework
+          ls -lh ios-assets
+          test -f ios-assets/DiscordBotClient-iOS-XCFramework.zip
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DiscordBotClient-ios
+          path: ios-assets/DiscordBotClient-iOS-XCFramework.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish iOS framework to GitHub Release
+        if: github.event_name != 'pull_request' && (github.ref_name == 'main' || github.ref_name == 'master' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION_NAME="$(sed -nE 's/.*packageVersion\s*=\s*"([^"]+)".*/\1/p' desktop/build.gradle.kts | head -n1)"
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
+            TAG_NAME="v${VERSION_NAME:-1.2.0}"
+          fi
+          gh release view "$TAG_NAME" >/dev/null 2>&1 || \
+            gh release create "$TAG_NAME" --title "Discord Bot Client ${TAG_NAME}" --target "$GITHUB_SHA" --generate-notes --latest
+          gh release upload "$TAG_NAME" ios-assets/* --clobber
