@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.ComposeUIViewController
+import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
@@ -48,10 +49,7 @@ import platform.Foundation.NSString
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLSession
 import platform.Foundation.NSUTF8StringEncoding
-import platform.Foundation.HTTPBody
-import platform.Foundation.HTTPMethod
 import platform.Foundation.create
-import platform.Foundation.dataTaskWithRequest
 import platform.Foundation.dataUsingEncoding
 import platform.Foundation.setValue
 import platform.UIKit.UIViewController
@@ -67,7 +65,7 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
     IosDiscordBotApp()
 }
 
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(BetaInteropApi::class, ExperimentalForeignApi::class)
 private fun sendIosBugReport(
     title: String,
     description: String,
@@ -89,13 +87,13 @@ private fun sendIosBugReport(
     }.toString()
 
     val request = NSMutableURLRequest.requestWithURL(url)
-    request.HTTPMethod = "POST"
+    request.setHTTPMethod("POST")
     request.setValue("application/json", forHTTPHeaderField = "Content-Type")
     request.setValue("application/json", forHTTPHeaderField = "Accept")
     request.setValue(IOS_ORIGIN_URL, forHTTPHeaderField = "Origin")
     request.setValue(IOS_REFERER_URL, forHTTPHeaderField = "Referer")
     val bodyStr = NSString.create(string = payload)
-    request.HTTPBody = bodyStr.dataUsingEncoding(NSUTF8StringEncoding)
+    request.setHTTPBody(bodyStr.dataUsingEncoding(NSUTF8StringEncoding))
 
     val task = NSURLSession.sharedSession.dataTaskWithRequest(request) { data, response, error ->
         dispatch_async(dispatch_get_main_queue()) {
