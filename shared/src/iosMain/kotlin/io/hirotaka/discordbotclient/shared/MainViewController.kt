@@ -97,7 +97,7 @@ private fun sendIosBugReport(
     request.setValue("application/json", forHTTPHeaderField = "Accept")
     request.setValue(IOS_ORIGIN_URL, forHTTPHeaderField = "Origin")
     request.setValue(IOS_REFERER_URL, forHTTPHeaderField = "Referer")
-    request.setValue("DiscordBotClient/1.2.1", forHTTPHeaderField = "User-Agent")
+    request.setValue("DiscordBotClient/1.2.2", forHTTPHeaderField = "User-Agent")
     val bodyStr = NSString.create(string = payload)
     request.HTTPBody = bodyStr.dataUsingEncoding(NSUTF8StringEncoding)
 
@@ -116,7 +116,20 @@ private fun sendIosBugReport(
             }.orEmpty()
             val parsed = runCatching { iosJson.parseToJsonElement(raw).jsonObject }.getOrNull()
             if (parsed == null) {
-                onResult(false, "Bug report service error (HTTP $code). Please try again later.")
+                val finalUrl = httpResp?.URL?.absoluteString.orEmpty()
+                val looksLikeSuccess = code in 200L..299L && (
+                    finalUrl.contains("web3forms.com/success", ignoreCase = true) ||
+                        (raw.contains("web3forms", ignoreCase = true) && (
+                            raw.contains("thank you", ignoreCase = true) ||
+                                raw.contains("submitted", ignoreCase = true) ||
+                                raw.contains("success", ignoreCase = true)
+                            ))
+                    )
+                if (looksLikeSuccess) {
+                    onResult(true, "Bug report sent directly to the developer! Thank you.")
+                } else {
+                    onResult(false, "Bug report service error (HTTP $code). Please try again later.")
+                }
                 return@dispatch_async
             }
             val successPrimitive = parsed["success"]?.jsonPrimitive

@@ -80,7 +80,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION_NAME="$(sed -nE 's/.*packageVersion\s*=\s*"([^"]+)".*/\1/p' desktop/build.gradle.kts | head -n1)"
+          VERSION_NAME="$(sed -nE 's/.*packageVersion[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' desktop/build.gradle.kts | head -n1)"
           TAG_NAME="${GITHUB_REF_NAME}"
           if [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
             TAG_NAME="v${VERSION_NAME:-1.2.0}"

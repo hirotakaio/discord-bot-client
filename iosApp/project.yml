@@ -1,0 +1,34 @@
+name: DiscordBotClient
+options:
+  bundleIdPrefix: io.hirotaka
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    MARKETING_VERSION: "1.2.2"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.9"
+targets:
+  DiscordBotClient:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: iosApp
+        excludes:
+          - "Info.plist"
+    dependencies:
+      - framework: ../shared/build/XCFrameworks/release/DiscordBotShared.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_NAME: DiscordBotClient
+        PRODUCT_BUNDLE_IDENTIFIER: io.hirotaka.discordbotclient
+        INFOPLIST_FILE: iosApp/Info.plist
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-ObjC"

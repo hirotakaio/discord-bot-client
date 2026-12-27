@@ -4,11 +4,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import okhttp3.Dns
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -29,7 +32,7 @@ object BugReportSender {
     private const val ACCESS_KEY = "e1057c46-9625-4053-a0c8-f585f0ba1e20"
     private const val ORIGIN_URL = "https://github.com"
     private const val REFERER_URL = "https://github.com/hirotakaio/discord-bot-client"
-    private const val CLIENT_USER_AGENT = "DiscordBotClient/1.2.1"
+    private const val CLIENT_USER_AGENT = "DiscordBotClient/1.2.2"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -110,23 +113,36 @@ object BugReportSender {
                 }
             }
 
-            val bodyBuilder = MultipartBody.Builder()
-                .setType(MultipartBody.FORM)
-                .addFormDataPart("access_key", ACCESS_KEY)
-                .addFormDataPart("subject", subject)
-                .addFormDataPart("from_name", "Discord Bot Client")
-                .addFormDataPart("title", cleanTitle)
-                .addFormDataPart("message", fullMessage)
-                .addFormDataPart("botcheck", "")
+            val requestBody = if (attachments.isEmpty()) {
+                val payload = buildJsonObject {
+                    put("access_key", ACCESS_KEY)
+                    put("subject", subject)
+                    put("from_name", "Discord Bot Client")
+                    put("title", cleanTitle)
+                    put("message", fullMessage)
+                    put("botcheck", "")
+                }.toString()
+                payload.toRequestBody("application/json; charset=utf-8".toMediaType())
+            } else {
+                val bodyBuilder = MultipartBody.Builder()
+                    .setType(MultipartBody.FORM)
+                    .addFormDataPart("access_key", ACCESS_KEY)
+                    .addFormDataPart("subject", subject)
+                    .addFormDataPart("from_name", "Discord Bot Client")
+                    .addFormDataPart("title", cleanTitle)
+                    .addFormDataPart("message", fullMessage)
+                    .addFormDataPart("botcheck", "")
 
-            attachments.forEachIndexed { index, part ->
-                val fieldName = if (index == 0) "attachment" else "attachment_$index"
-                val mediaType = part.mimeType.toMediaTypeOrNull() ?: "application/octet-stream".toMediaTypeOrNull()
-                bodyBuilder.addFormDataPart(
-                    fieldName,
-                    part.filename,
-                    part.bytes.toRequestBody(mediaType),
-                )
+                attachments.forEachIndexed { index, part ->
+                    val fieldName = if (index == 0) "attachment" else "attachment_$index"
+                    val mediaType = part.mimeType.toMediaTypeOrNull() ?: "application/octet-stream".toMediaTypeOrNull()
+                    bodyBuilder.addFormDataPart(
+                        fieldName,
+                        part.filename,
+                        part.bytes.toRequestBody(mediaType),
+                    )
+                }
+                bodyBuilder.build()
             }
 
             val request = Request.Builder()
@@ -135,7 +151,7 @@ object BugReportSender {
                 .header("Origin", ORIGIN_URL)
                 .header("Referer", REFERER_URL)
                 .header("User-Agent", CLIENT_USER_AGENT)
-                .post(bodyBuilder.build())
+                .post(requestBody)
                 .build()
 
             client.newCall(request).execute().use { resp ->
@@ -145,7 +161,17 @@ object BugReportSender {
                     if (!resp.isSuccessful) {
                         error("Bug report service error (HTTP ${resp.code}). Please try again later.")
                     }
-                    error("Unexpected response from bug report service. Please try again.")
+                    val finalUrl = resp.request.url.toString()
+                    val looksLikeSuccess = finalUrl.contains("web3forms.com/success", ignoreCase = true) ||
+                        (rawBody.contains("web3forms", ignoreCase = true) && (
+                            rawBody.contains("thank you", ignoreCase = true) ||
+                                rawBody.contains("submitted", ignoreCase = true) ||
+                                rawBody.contains("success", ignoreCase = true)
+                            ))
+                    if (looksLikeSuccess) {
+                        return@use
+                    }
+                    error("Unexpected response from bug report service (HTTP ${resp.code}). Please try again.")
                 }
                 val successPrimitive = parsed["success"]?.jsonPrimitive
                 val isSuccess = successPrimitive?.booleanOrNull
